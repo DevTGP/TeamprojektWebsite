@@ -477,7 +477,7 @@ const FEATURES = [
     title: "Backface Culling aktivieren",
     description: "OpenGL verwirft Dreiecke, deren Rückseite zur Kamera zeigt (GL_CULL_FACE mit GL_BACK und GL_CCW). Der Mesher legt die Flächen schon jetzt von außen gesehen gegen den Uhrzeigersinn an. Es reicht deshalb, Culling an derselben Stelle zu aktivieren, an der auch der Depth-Test eingeschaltet wird. Die übrigen GpuObjects (z. B. das Beispielhaus) müssen danach weiterhin vollständig zu sehen sein.",
     modules: ["rendering"],
-    directions: ["performance"],
+    directions: ["foundation"],
     type: "optimierung",
     size: "S",
     dependencies: []
@@ -507,7 +507,7 @@ const FEATURES = [
     title: "Internes Hidden Face Culling",
     description: "Der Mesher erzeugt eine Blockfläche nur noch, wenn in Richtung dieser Fläche ein Luftblock angrenzt. Flächen zwischen zwei soliden Blöcken fallen also weg. Am Chunkrand bleiben die Flächen vorerst stehen. Im Code ist die Stelle schon vorbereitet (isFaceVisible in mesher.cpp). Den Test AdjacentBlocksKeepAllFacesInM1 ersetzt ein Test für das neue Verhalten.",
     modules: ["meshing"],
-    directions: ["performance"],
+    directions: ["foundation"],
     type: "optimierung",
     size: "S",
     dependencies: []
@@ -519,18 +519,28 @@ const FEATURES = [
     modules: ["meshing", "game"],
     directions: ["performance"],
     type: "optimierung",
-    size: "L",
-    dependencies: ["hidden-face-culling-intern"]
+    size: "M",
+    dependencies: ["hidden-face-culling-intern", "world-block-lookup", "chunk-remeshing"]
+  },
+  {
+    id: "generation-thread-safety",
+    title: "Generierung threadsicher machen",
+    description: "Die Generierung wird so umgebaut, dass mehrere Threads gleichzeitig Chunks erzeugen können. Bisher gibt es veränderbaren, statischen Zustand: PerlinNoise::m_frequency ist ein statisches, schreibbares Feld, und GenerationPipeline hält ihre Stages als statische Member. Während der Generierung darf solcher Zustand nur gelesen werden, z. B. indem die Frequenz als Parameter übergeben wird. Ein Test erzeugt denselben Chunk parallel in mehreren Threads und vergleicht die Ergebnisse.",
+    modules: ["generation", "tests"],
+    directions: ["performance"],
+    type: "refactor",
+    size: "S",
+    dependencies: []
   },
   {
     id: "parallel-chunk-generation",
     title: "Parallele Chunk-Generierung",
-    description: "Chunks werden in Worker-Threads generiert. Bisher erzeugt der Hauptthread einen Chunk pro Frame. Das Meshing bleibt im Hauptthread: Er übernimmt die fertigen Chunks, mesht sie und gibt sie ans Rendering weiter, weil nur er den OpenGL-Kontext hat. Dafür muss die Generierung threadsicher sein. Statischer, veränderbarer Zustand wie PerlinNoise::m_frequency darf während der Generierung nur gelesen werden.",
+    description: "Chunks werden in Worker-Threads generiert, bisher erzeugt der Hauptthread einen Chunk pro Frame. Fertige Ergebnisse landen in einer Warteschlange, aus der der Hauptthread pro Frame eine begrenzte Anzahl übernimmt. Den Upload ins Rendering (ChunkObject) macht weiterhin nur der Hauptthread, weil nur er den OpenGL-Kontext hat. Der ChunkStreamer vergibt die Aufträge und merkt sich, welche Chunks schon in Arbeit sind, damit keiner doppelt erzeugt wird.",
     modules: ["game", "generation"],
     directions: ["performance"],
     type: "optimierung",
-    size: "L",
-    dependencies: []
+    size: "M",
+    dependencies: ["generation-thread-safety"]
   },
   {
     id: "occlusion-culling",
@@ -547,19 +557,39 @@ const FEATURES = [
     title: "Performance-Metriken: Basis",
     description: "Ein Overlay im Fenster lässt sich per Hotkey (z. B. F3) ein- und ausblenden. Es zeigt direkt gemessene Werte, die in jedem Frame neu erfasst werden:\n- FPS (Mittel über die letzte Sekunde)\n- Frame-Zeit des letzten Frames in ms\n- Geladene Chunks\n- Gezeichnete Chunks (nach Culling)\n- Vertices gesamt (alle geladenen Chunk-Meshes)\n- Gezeichnete Vertices pro Frame\n- Draw Calls pro Frame\n- Chunks, die noch auf Generierung warten",
     modules: ["app", "game", "rendering"],
-    directions: ["foundation", "performance"],
+    directions: ["foundation"],
     type: "infra",
     size: "M",
     dependencies: []
   },
   {
     id: "metrics-extended",
-    title: "Performance-Metriken: Erweitert",
-    description: "Eine zweite Overlay-Stufe (z. B. zweiter Druck auf den Hotkey) zeigt zusätzlich die folgenden Werte. Damit lassen sich die Optimierungen vorher und nachher vergleichen.\nAbgeleitete Metriken:\n- Vertices pro Chunk (Durchschnitt)\n- Dreiecke gesamt (Vertices / 3, da ohne Index-Buffer)\n- Culling-Quote: gezeichnete / geladene Chunks\n- Frame-Zeit Min / Ø / Max über die letzte Sekunde\n- Speicher der Chunk-Meshes auf der GPU (Vertices × Vertexgröße)\n- Speicher der Blockdaten (geladene Chunks × 16³ Blöcke)\n- Durchsatz: geladene Chunks pro Sekunde\nAufwendige Messungen (jeweils Ø / Max):\n- CPU-Zeit für die Generierung eines Chunks\n- CPU-Zeit für das Meshing eines Chunks\n- Zeit für den Upload eines Chunk-Meshes auf die GPU\n- CPU-Zeit pro Frame, aufgeteilt in Update und Render\n- GPU-Zeit pro Frame (OpenGL Timer Query)",
+    title: "Performance-Metriken: Abgeleitete Werte",
+    description: "Eine zweite Overlay-Stufe (z. B. zweiter Druck auf den Hotkey) zeigt Werte, die sich aus den Basis-Metriken berechnen lassen. Damit lassen sich die Optimierungen vorher und nachher vergleichen.\n- Vertices pro Chunk (Durchschnitt)\n- Dreiecke gesamt (Vertices / 3, da ohne Index-Buffer)\n- Culling-Quote: gezeichnete / geladene Chunks\n- Frame-Zeit Min / Ø / Max über die letzte Sekunde\n- Speicher der Chunk-Meshes auf der GPU (Vertices × Vertexgröße)\n- Speicher der Blockdaten (geladene Chunks × 16³ Blöcke)\n- Durchsatz: geladene Chunks pro Sekunde",
+    modules: ["app", "game", "rendering"],
+    directions: ["performance"],
+    type: "infra",
+    size: "S",
+    dependencies: ["metrics-basic"]
+  },
+  {
+    id: "metrics-cpu-timing",
+    title: "Performance-Metriken: CPU-Zeiten",
+    description: "Die zweite Overlay-Stufe zeigt zusätzlich gemessene CPU-Zeiten, jeweils als Ø und Max:\n- Generierung eines Chunks\n- Meshing eines Chunks\n- Upload eines Chunk-Meshes auf die GPU\n- Zeit pro Frame, aufgeteilt in Update und Render\nGemessen wird an den jeweiligen Stellen im Ablauf: GenerationPipeline, Mesher, Renderer und Hauptschleife.",
     modules: ["app", "game", "generation", "meshing", "rendering"],
     directions: ["performance"],
     type: "infra",
-    size: "L",
+    size: "M",
+    dependencies: ["metrics-basic"]
+  },
+  {
+    id: "metrics-gpu-timing",
+    title: "Performance-Metriken: GPU-Zeit",
+    description: "Die zweite Overlay-Stufe zeigt die GPU-Zeit pro Frame. Gemessen wird mit OpenGL Timer Queries um das Zeichnen herum. Das Ergebnis liegt erst einige Frames später vor, deshalb werden mehrere Queries abwechselnd genutzt, statt auf das Ergebnis zu warten.",
+    modules: ["rendering"],
+    directions: ["performance"],
+    type: "infra",
+    size: "S",
     dependencies: ["metrics-basic"]
   },
   {
@@ -584,13 +614,33 @@ const FEATURES = [
   },
   {
     id: "configuration",
-    title: "Konfigurierbarkeit über JSON-Configs",
-    description: "Alle einstellbaren Werte stehen in zwei JSON-Configs: player.json und game.json. Beide liegen im Repo. Zu jeder gibt es eine Override-Datei, die nicht ins Repo kommt (.gitignore). Ist in einem Override ein Wert gesetzt, ersetzt er den Wert aus der normalen Config. Bei einer neuen Version werden die Overrides als leere Vorlage neu erzeugt, schon gesetzte Werte werden dabei verworfen. app lädt die Configs beim Programmstart und reicht die Werte an die Module weiter. Mit welcher Bibliothek das JSON gelesen wird, entscheidet, wer das Feature übernimmt.\nplayer.json:\n- Sichtfeld (FOV)\n- VSync\n- FPS-Grenze\n- Render Distance\n- Mausempfindlichkeit\n- Fluggeschwindigkeit\n- Fenstergröße\ngame.json:\n- Seed\n- Chunk-Dimensionen (verlangt einen dynamischen Blockspeicher in Chunk statt des festen 16³-Arrays)\n- Perlin-Noise-Frequenz\n- Höhenbereich des Terrains\n- Near- und Far-Plane der Projektion",
+    title: "Konfiguration: Grundlage",
+    description: "Einstellbare Werte stehen in zwei JSON-Configs: player.json und game.json. Beide liegen im Repo. Zu jeder gibt es eine Override-Datei, die nicht ins Repo kommt (.gitignore). Ist in einem Override ein Wert gesetzt, ersetzt er den Wert aus der normalen Config. Bei einer neuen Version werden die Overrides als leere Vorlage neu erzeugt, schon gesetzte Werte werden dabei verworfen. app lädt die Configs beim Programmstart und reicht die Werte an die Module weiter. Mit welcher Bibliothek das JSON gelesen wird, entscheidet, wer das Feature übernimmt. Welche Werte angebunden werden, regeln die Features zu player.json und game.json.",
+    modules: ["app"],
+    directions: ["foundation"],
+    type: "infra",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "config-player",
+    title: "Konfiguration: player.json",
+    description: "Die Werte der player.json ersetzen die Konstanten, die bisher im Code stehen:\n- Sichtfeld (FOV)\n- VSync\n- FPS-Grenze\n- Render Distance\n- Mausempfindlichkeit\n- Fluggeschwindigkeit\n- Fenstergröße",
+    modules: ["app", "game", "rendering"],
+    directions: ["foundation"],
+    type: "feature",
+    size: "M",
+    dependencies: ["configuration"]
+  },
+  {
+    id: "config-game",
+    title: "Konfiguration: game.json",
+    description: "Die Werte der game.json ersetzen die Konstanten, die bisher im Code stehen:\n- Seed\n- Perlin-Noise-Frequenz\n- Höhenbereich des Terrains\n- Near- und Far-Plane der Projektion\n- Chunk-Dimensionen, unter Vorbehalt: CHUNK_DIMENSIONS ist constexpr und wird an vielen Stellen genutzt, die Blockkoordinaten sind uint8. Das verlangt einen dynamischen Blockspeicher in Chunk statt des festen 16³-Arrays und lohnt sich nur, wenn es wirklich gebraucht wird.",
     modules: ["app", "game", "generation", "rendering", "world"],
     directions: ["foundation"],
     type: "feature",
-    size: "L",
-    dependencies: []
+    size: "M",
+    dependencies: ["configuration"]
   },
   {
     id: "fps-limit",
@@ -607,7 +657,7 @@ const FEATURES = [
     title: "Chunk-Streaming um den Spieler",
     description: "Der ChunkStreamer lädt Chunks nicht mehr fest um den Ursprung, sondern innerhalb der Render Distance um den Chunk, in dem sich der Spieler befindet. Wechselt der Spieler den Chunk, werden fehlende Chunks nachgeladen, die nächstgelegenen zuerst. Chunks außerhalb der Render Distance werden entladen, also Blockdaten und Render-Objekt. Wann genau entladen wird (sofort oder mit Puffer), entscheidet, wer das Feature übernimmt.",
     modules: ["game"],
-    directions: ["foundation", "performance"],
+    directions: ["foundation"],
     type: "feature",
     size: "M",
     dependencies: []
@@ -634,23 +684,43 @@ const FEATURES = [
   },
   {
     id: "network-foundation",
-    title: "Netzwerk-Grundlage",
-    description: "Ein neues Modul network verbindet mehrere Spielinstanzen als Listen-Server: Eine Instanz ist Host und spielt selbst mit, die anderen verbinden sich per IP und Port. Das Modul übernimmt Verbindungsaufbau und -abbau, das Senden und Empfangen von Nachrichten und deren Serialisierung. Spiellogik enthält es nicht. Tritt ein Spieler bei, schickt ihm der Host den Seed, der Client generiert die Welt lokal. Die Netzwerkverarbeitung darf die Hauptschleife nicht blockieren. Die Host-Logik ist so gekapselt, dass ein dedizierter Server sie später übernehmen kann. Empfohlen wird ENet: Es läuft über UDP und stellt Pakete wahlweise zuverlässig und in Reihenfolge zu, z. B. für Beitritt und Seed, oder unzuverlässig, z. B. für Positionen.",
+    title: "Netzwerk: Verbindung",
+    description: "Ein neues Modul network verbindet mehrere Spielinstanzen als Listen-Server: Eine Instanz ist Host und spielt selbst mit, die anderen verbinden sich per IP und Port. Das Modul übernimmt Verbindungsaufbau und -abbau und erkennt getrennte Verbindungen. Spiellogik enthält es nicht. Die Netzwerkverarbeitung darf die Hauptschleife nicht blockieren. Die Host-Logik ist so gekapselt, dass ein dedizierter Server sie später übernehmen kann. Empfohlen wird ENet: Es läuft über UDP und stellt Pakete wahlweise zuverlässig und in Reihenfolge zu oder unzuverlässig.",
     modules: ["network"],
     directions: ["multiplayer"],
     type: "feature",
-    size: "L",
+    size: "M",
     dependencies: []
   },
   {
+    id: "network-messages",
+    title: "Netzwerk: Nachrichten und Beitritt",
+    description: "network bekommt ein Nachrichtenformat samt Serialisierung, z. B. Nachrichtentyp plus Nutzdaten. Pro Nachrichtentyp ist festgelegt, ob er zuverlässig (z. B. Beitritt, Seed) oder unzuverlässig (z. B. Positionen) verschickt wird. Tritt ein Spieler bei, schickt ihm der Host den Seed, der Client generiert die Welt lokal.",
+    modules: ["network"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "M",
+    dependencies: ["network-foundation", "generation-seed"]
+  },
+  {
     id: "player-sync",
-    title: "Player-Synchronisation",
-    description: "Jede Instanz sendet regelmäßig Position und Blickrichtung des eigenen Spielers. Andere Spieler werden als einfaches Modell (z. B. Quader) an ihrer übertragenen Position gezeichnet. Zwischen zwei Updates wird ihre Position interpoliert, damit die Bewegung flüssig wirkt. Verlässt ein Spieler die Sitzung, verschwindet sein Modell.",
+    title: "Player-Synchronisation: Positionen",
+    description: "Jede Instanz sendet regelmäßig Position und Blickrichtung des eigenen Spielers. Andere Spieler werden als einfaches Modell (z. B. Quader) an ihrer zuletzt empfangenen Position gezeichnet. Verlässt ein Spieler die Sitzung, verschwindet sein Modell.",
     modules: ["network", "game", "rendering"],
     directions: ["multiplayer"],
     type: "feature",
-    size: "L",
-    dependencies: ["network-foundation"]
+    size: "M",
+    dependencies: ["network-messages"]
+  },
+  {
+    id: "player-interpolation",
+    title: "Player-Synchronisation: Interpolation",
+    description: "Zwischen zwei empfangenen Positionen eines anderen Spielers wird interpoliert, damit die Bewegung trotz seltener Updates flüssig wirkt, z. B. indem mit kurzer Verzögerung zwischen den letzten beiden Ständen gezeichnet wird. Die Blickrichtung wird ebenso interpoliert.",
+    modules: ["game"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "S",
+    dependencies: ["player-sync"]
   },
   {
     id: "dedicated-server",
@@ -660,17 +730,27 @@ const FEATURES = [
     directions: ["multiplayer"],
     type: "feature",
     size: "M",
-    dependencies: ["network-foundation"]
+    dependencies: ["network-messages"]
   },
   {
     id: "cross-device-determinism",
-    title: "Geräteübergreifender Determinismus",
-    description: "Derselbe Seed erzeugt mit MSVC, GCC und Clang bitgenau dieselbe Welt. Dazu gehört:\n- Der Seed fließt in den Hash der Generierung ein. Bisher ist GenerationPipeline::SEED nur deklariert und wird nirgends verwendet.\n- procvoxelworld_generation wird mit -ffp-contract=off (GCC/Clang) bzw. /fp:precise (MSVC) übersetzt. Fast-Math-Optionen sind verboten.\n- Rechencode der Generierung steht nur in .cpp-Dateien des Targets generation.\n- Ein Unit-Test vergleicht generierte Werte bitgenau mit fest hinterlegten Referenzwerten. Die CI führt ihn unter Windows (MSVC) und Linux aus. Ein Windows-Job fehlt bisher.\nNicht deterministisch zwischen MSVC und GCC, deshalb in der Generierung verboten:\n- Winkelfunktionen: std::sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh\n- Exponential und Logarithmus: std::exp, exp2, expm1, log, log2, log10, log1p, pow, cbrt, hypot\n- Sonderfunktionen: std::erf, erfc, tgamma, lgamma\n- glm-Funktionen, die auf diese zurückgreifen (z. B. glm::sin, glm::pow)\n- long double: 64 Bit unter MSVC, 80 Bit unter GCC auf x86-64\n- long und unsigned long: 32 Bit unter MSVC, 64 Bit unter Linux. Stattdessen Typen fester Breite (std::int32_t usw.) verwenden.\n- Verteilungen aus <random> (uniform_int_distribution, uniform_real_distribution, normal_distribution usw.), dazu std::rand/std::srand und std::random_device\n- std::hash und die Iterationsreihenfolge von std::unordered_map/unordered_set, sobald sie die Welt beeinflussen\n- std::sort bei gleichen Schlüsseln. Bei Bedarf std::stable_sort nehmen.\n- Unspezifizierte Auswertungsreihenfolge von Funktionsargumenten, z. B. f(next(), next()) mit einem Zufallsgenerator mit Zustand\nErlaubt:\n- Grundrechenarten + − × ÷\n- std::sqrt, std::fma\n- std::floor, ceil, trunc, round, fmod, ldexp, frexp, abs, min, max, clamp\n- Ganzzahlarithmetik mit Typen fester Breite\n- Zufallsengines aus <random>, z. B. std::mt19937",
-    modules: ["generation", "tests", "ci"],
+    title: "Determinismus: Compiler-Flags und Regeln",
+    description: "Derselbe Seed erzeugt mit MSVC, GCC und Clang bitgenau dieselbe Welt. Dazu gehört:\n- procvoxelworld_generation wird mit -ffp-contract=off (GCC/Clang) bzw. /fp:precise (MSVC) übersetzt. Fast-Math-Optionen sind verboten.\n- Rechencode der Generierung steht nur in .cpp-Dateien des Targets generation.\n- Die folgenden Regeln stehen in den Coding Guidelines.\nNicht deterministisch zwischen MSVC und GCC, deshalb in der Generierung verboten:\n- Winkelfunktionen: std::sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh\n- Exponential und Logarithmus: std::exp, exp2, expm1, log, log2, log10, log1p, pow, cbrt, hypot\n- Sonderfunktionen: std::erf, erfc, tgamma, lgamma\n- glm-Funktionen, die auf diese zurückgreifen (z. B. glm::sin, glm::pow)\n- long double: 64 Bit unter MSVC, 80 Bit unter GCC auf x86-64\n- long und unsigned long: 32 Bit unter MSVC, 64 Bit unter Linux. Stattdessen Typen fester Breite (std::int32_t usw.) verwenden.\n- Verteilungen aus <random> (uniform_int_distribution, uniform_real_distribution, normal_distribution usw.), dazu std::rand/std::srand und std::random_device\n- std::hash und die Iterationsreihenfolge von std::unordered_map/unordered_set, sobald sie die Welt beeinflussen\n- std::sort bei gleichen Schlüsseln. Bei Bedarf std::stable_sort nehmen.\n- Unspezifizierte Auswertungsreihenfolge von Funktionsargumenten, z. B. f(next(), next()) mit einem Zufallsgenerator mit Zustand\nErlaubt:\n- Grundrechenarten + − × ÷\n- std::sqrt, std::fma\n- std::floor, ceil, trunc, round, fmod, ldexp, frexp, abs, min, max, clamp\n- Ganzzahlarithmetik mit Typen fester Breite\n- Zufallsengines aus <random>, z. B. std::mt19937",
+    modules: ["generation"],
     directions: ["multiplayer"],
-    type: "feature",
-    size: "L",
+    type: "infra",
+    size: "S",
     dependencies: []
+  },
+  {
+    id: "determinism-reference-test",
+    title: "Determinismus: Referenztest und CI",
+    description: "Ein Unit-Test vergleicht generierte Werte, z. B. Noise-Werte und die Blöcke eines Chunks, bitgenau mit fest hinterlegten Referenzwerten. Die CI führt ihn unter Windows (MSVC) und Linux aus. Ein Windows-Job fehlt bisher.",
+    modules: ["tests", "ci", "generation"],
+    directions: ["multiplayer"],
+    type: "infra",
+    size: "M",
+    dependencies: ["cross-device-determinism", "generation-seed"]
   },
   {
     id: "player-model",
@@ -703,24 +783,34 @@ const FEATURES = [
     dependencies: ["collision-flight"]
   },
   {
-    id: "server-side-physics",
-    title: "Serverseitige Kollision und Physik",
-    description: "Die Clients berechnen Kollision und Physik weiterhin selbst und senden ihre Position samt Bewegungsmodus. Der dedizierte Server prüft jede Positionsänderung auf Plausibilität. Unplausibel sind z. B. Bewegung durch solide Blöcke außerhalb des Spectator-Modus, eine zu große Strecke pro Zeit oder Schweben ohne Boden im Laufmodus. Der Spectator-Modus ist im Multiplayer erlaubt: Meldet ein Client ihn, akzeptiert der Server auch Bewegung durch Blöcke. Bei einem Verstoß setzt der Server den Spieler auf die letzte gültige Position zurück. Dafür generiert er die Welt um die Spieler selbst aus dem Seed. Der Server bleibt ein eigenes CMake-Executable auf demselben Branch und linkt nur network, generation, world und physics, also kein rendering und kein glfw.",
-    modules: ["network", "generation", "physics", "app"],
-    directions: ["multiplayer", "editing"],
-    type: "feature",
-    size: "L",
-    dependencies: ["dedicated-server", "physics-movement", "cross-device-determinism"]
-  },
-  {
-    id: "block-breaking",
-    title: "Blöcke abbauen",
-    description: "Mit der linken Maustaste baut der Spieler den Block ab, auf den er schaut. Den Zielblock bestimmt ein Raycast entlang der Blickrichtung bis zu einer maximalen Reichweite (z. B. 5 Blöcke). Dafür eignet sich Voxel-Traversal nach Amanatides & Woo, der Strahl läuft dabei Block für Block. Der anvisierte Block wird mit einem Umriss markiert. Der Block wird zu Luft, der betroffene Chunk wird neu gemesht und hochgeladen. Liegt der Block am Chunkrand, gilt das auch für den angrenzenden Chunk, sobald Externes Hidden Face Culling umgesetzt ist. Das Speichern der Änderungen über das Entladen hinaus und die Übertragung im Multiplayer sind eigene Features.",
-    modules: ["game", "world", "meshing", "rendering"],
+    id: "block-targeting",
+    title: "Block anvisieren",
+    description: "Den Block, auf den der Spieler schaut, bestimmt ein Raycast entlang der Blickrichtung bis zu einer maximalen Reichweite (z. B. 5 Blöcke). Dafür eignet sich Voxel-Traversal nach Amanatides & Woo, der Strahl läuft dabei Block für Block. Ergebnis sind der getroffene Block und die getroffene Fläche. Der anvisierte Block wird mit einem Umriss markiert. Abbauen und Setzen nutzen dieses Ergebnis.",
+    modules: ["game", "world", "rendering"],
     directions: ["editing"],
     type: "feature",
     size: "M",
     dependencies: []
+  },
+  {
+    id: "block-breaking",
+    title: "Blöcke abbauen",
+    description: "Mit der linken Maustaste baut der Spieler den anvisierten Block ab. Der Block wird zu Luft, der betroffene Chunk wird neu gemesht und hochgeladen. Liegt der Block am Chunkrand, gilt das auch für den angrenzenden Chunk, sobald Externes Hidden Face Culling umgesetzt ist. Das Speichern der Änderungen über das Entladen hinaus und die Übertragung im Multiplayer sind eigene Features.",
+    modules: ["game", "world"],
+    directions: ["editing"],
+    type: "feature",
+    size: "S",
+    dependencies: ["block-targeting"]
+  },
+  {
+    id: "block-placing",
+    title: "Blöcke setzen",
+    description: "Mit der rechten Maustaste setzt der Spieler einen Block an die getroffene Fläche des anvisierten Blocks. Welcher Blocktyp gesetzt wird, ist vorerst fest oder per Taste wählbar. Sobald Kollision umgesetzt ist, wird kein Block gesetzt, der den Spieler einschließen würde. Danach wird der Chunk wie beim Abbauen neu gemesht.",
+    modules: ["game", "world"],
+    directions: ["editing"],
+    type: "feature",
+    size: "S",
+    dependencies: ["block-targeting"]
   },
   {
     id: "block-changes-storage",
@@ -740,7 +830,7 @@ const FEATURES = [
     directions: ["multiplayer", "editing"],
     type: "feature",
     size: "M",
-    dependencies: ["block-breaking", "block-changes-storage", "network-foundation"]
+    dependencies: ["block-breaking", "block-changes-storage", "network-messages"]
   },
   {
     id: "trees",
@@ -814,13 +904,43 @@ const FEATURES = [
   },
   {
     id: "biomes",
-    title: "Biome",
-    description: "Eine großräumige Biomkarte, z. B. aus Noise für Temperatur und Feuchtigkeit, teilt die Welt in Biome. Sie steuern Oberflächenblöcke, Höhenverlauf und Baumdichte. An Biomgrenzen gehen die Höhen weich ineinander über, damit keine Abbruchkanten entstehen. Vorgesehene Biome:\n- Flachland\n- Wüste\n- Laubwald\n- Tannenwald\n- Savanne\n- Sumpf (optional)\nNeue Blocktypen wie Sand kommen mit Texturen dazu. Für Laub- und Tannenwald braucht es je eine eigene Baumvorlage. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    title: "Biome: Biomkarte",
+    description: "Eine großräumige Biomkarte teilt die Welt in Biome, z. B. aus Noise für Temperatur und Feuchtigkeit. Für jede Blocksäule lässt sich abfragen, zu welchem Biom sie gehört und wie stark benachbarte Biome einwirken. Die Biomkarte selbst verändert noch keine Blöcke, das übernehmen die übrigen Biom-Features. Vorgesehene Biome:\n- Flachland\n- Wüste\n- Laubwald\n- Tannenwald\n- Savanne\n- Sumpf (optional)",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "biome-surface",
+    title: "Biome: Oberfläche und Blöcke",
+    description: "Je nach Biom bekommt die Oberfläche andere Blöcke, z. B. Sand in der Wüste statt Gras. Neue Blocktypen wie Sand kommen mit Texturen dazu.",
     modules: ["generation", "world", "rendering"],
     directions: ["realistic"],
     type: "feature",
-    size: "L",
-    dependencies: []
+    size: "M",
+    dependencies: ["biomes"]
+  },
+  {
+    id: "biome-height",
+    title: "Biome: Höhenverlauf",
+    description: "Jedes Biom hat einen eigenen Höhenverlauf, z. B. flach im Flachland und hügelig im Wald. An Biomgrenzen gehen die Höhen weich ineinander über, z. B. durch Gewichtung der Nachbarbiome, damit keine Abbruchkanten entstehen.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: ["biomes"]
+  },
+  {
+    id: "biome-tree-templates",
+    title: "Biome: Baumvorlagen",
+    description: "Laub- und Tannenwald bekommen je eine eigene Baumvorlage. Die Baumdichte hängt vom Biom ab, in der Wüste wachsen z. B. keine Bäume.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "S",
+    dependencies: ["biomes", "trees"]
   },
   {
     id: "mountain-ranges",
@@ -840,16 +960,6 @@ const FEATURES = [
     directions: ["realistic"],
     type: "feature",
     size: "M",
-    dependencies: []
-  },
-  {
-    id: "erosion",
-    title: "Erosion",
-    description: "Das Terrain sieht ausgewaschen aus: mit Rinnen an Hängen, abgerundeten Graten und Ablagerungen in Tälern. Echte Erosionssimulationen wirken über große Flächen, ein Wassertropfen läuft über viele Chunks. Das verträgt sich nicht von selbst mit der Generierung pro Chunk, die nicht von der Reihenfolge abhängen darf. Welches Verfahren eingesetzt wird (z. B. ein Noise, das Erosion nur nachbildet, oder eine Simulation auf festen, gecachten Regionen), entscheidet, wer das Feature übernimmt. Umgesetzt als eigene Stage in der GenerationPipeline.",
-    modules: ["generation"],
-    directions: ["realistic"],
-    type: "feature",
-    size: "L",
     dependencies: []
   },
   {
@@ -894,13 +1004,23 @@ const FEATURES = [
   },
   {
     id: "shadows",
-    title: "Schatten",
-    description: "Blöcke werfen Schatten im Sonnenlicht (Shadow Mapping). Ein zusätzlicher Render-Durchgang zeichnet die Szene aus Sicht der Sonne in eine Tiefentextur, und der Chunk-Shader prüft damit, ob ein Fragment im Schatten liegt. Die Kanten werden weichgezeichnet, z. B. mit PCF. Mit Tag-Nacht-Zyklus folgt die Schattenrichtung der Sonne. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
+    title: "Schatten: Shadow Mapping",
+    description: "Blöcke werfen Schatten im Sonnenlicht. Ein zusätzlicher Render-Durchgang zeichnet die Szene aus Sicht der Sonne in eine Tiefentextur, und der Chunk-Shader prüft damit, ob ein Fragment im Schatten liegt. Mit Tag-Nacht-Zyklus folgt die Schattenrichtung der Sonne. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
     modules: ["rendering"],
     directions: ["graphics"],
     type: "feature",
-    size: "L",
+    size: "M",
     dependencies: []
+  },
+  {
+    id: "shadows-soft",
+    title: "Schatten: Weiche Kanten",
+    description: "Die Schattenkanten werden weichgezeichnet, statt treppenartig zu wirken, z. B. mit PCF, also mehreren Abfragen der Tiefentextur pro Fragment.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "S",
+    dependencies: ["shadows"]
   },
   {
     id: "fog",
@@ -959,8 +1079,8 @@ const FEATURES = [
     modules: ["meshing", "rendering"],
     directions: ["graphics"],
     type: "feature",
-    size: "L",
-    dependencies: ["water-level"]
+    size: "M",
+    dependencies: ["water-level", "chunk-submeshes"]
   },
   {
     id: "material-lighting",
@@ -997,7 +1117,7 @@ const FEATURES = [
     title: "Audio-Grundlage",
     description: "Ein neues Modul audio lädt Sounddateien und spielt sie ab, einmalig oder in Schleife, mit Lautstärke und optional positionsabhängig zur Kamera. Empfohlen ist miniaudio. Die Bibliothek besteht aus einer einzigen Quelldatei, braucht keine externen Abhängigkeiten und steht wahlweise unter Public Domain oder MIT-0. Die Sounddateien liegen unter assets/sounds. Herkunft und Lizenz stehen wie bei den Texturen in einer CREDITS.md.",
     modules: ["audio"],
-    directions: ["foundation"],
+    directions: ["editing", "detailed"],
     type: "feature",
     size: "M",
     dependencies: []
@@ -1110,7 +1230,7 @@ const FEATURES = [
     directions: ["multiplayer"],
     type: "feature",
     size: "S",
-    dependencies: ["configuration", "network-foundation"]
+    dependencies: ["config-player", "network-messages"]
   },
   {
     id: "player-names",
@@ -1129,8 +1249,8 @@ const FEATURES = [
     modules: ["meshing", "rendering"],
     directions: ["graphics"],
     type: "feature",
-    size: "L",
-    dependencies: ["water-level"]
+    size: "M",
+    dependencies: ["water-level", "chunk-submeshes"]
   },
   {
     id: "underwater-effect",
@@ -1160,6 +1280,16 @@ const FEATURES = [
     directions: ["performance"],
     type: "optimierung",
     size: "L",
+    dependencies: []
+  },
+  {
+    id: "compact-vertex-format",
+    title: "Kompaktes Vertexformat",
+    description: "Pro Vertex werden bisher drei Floats für die Position und ein Byte für den Blocktyp übertragen, jede Fläche hat sechs Vertices. Positionen innerhalb eines Chunks passen aber in wenige Bits. Die Vertexdaten werden kompakt gepackt, z. B. Position und Blocktyp in eine Ganzzahl, und Flächen über einen Index-Buffer aus vier statt sechs Vertices gebaut. Der Chunk-Shader entpackt die Werte. Speicherbedarf und Frame-Zeit werden vorher und nachher verglichen.",
+    modules: ["meshing", "rendering"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "M",
     dependencies: []
   },
   {
@@ -1227,7 +1357,7 @@ const FEATURES = [
     title: "FBM 2D",
     description: "Fractal Brownian Motion summiert mehrere Oktaven Perlin Noise. Jede Oktave hat eine höhere Frequenz (Faktor Lacunarity, z. B. 2) und eine kleinere Amplitude (Faktor Persistence, z. B. 0,5) als die vorige, jede bekommt einen eigenen Versatz. Die Summe wird auf [0, 1] normiert. Oktavenzahl, Lacunarity und Persistence sind einstellbar, später über die game.json. Die Frequenz wird dafür als Parameter an Perlin Noise übergeben, statt das statische m_frequency pro Oktave umzuschreiben. Das wäre nicht threadsicher. Frequenzen und Amplituden entstehen durch Multiplikation, nicht mit std::pow, damit die Determinismus-Regeln eingehalten sind. Bisher gibt Fbm::getValueAtCoordinates2D konstant 1.0f zurück. HeightStage bleibt vorerst bei Perlin Noise, FBM wird erst mit den Generierungs-Features genutzt.",
     modules: ["generation"],
-    directions: ["realistic"],
+    directions: ["foundation"],
     type: "feature",
     size: "M",
     dependencies: []
@@ -1289,6 +1419,46 @@ const FEATURES = [
     modules: ["game"],
     directions: ["foundation"],
     type: "debug",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "hotkey-input",
+    title: "Hotkeys mit Tastendruck-Erkennung",
+    description: "Controls fragt Tasten bisher nur als Zustand ab (glfwGetKey). Für Umschalter wie Wireframe, Overlay oder Bewegungsmodus muss ein Tastendruck aber genau einmal erkannt werden, nicht in jedem Frame, solange die Taste gedrückt ist. Dazu gibt es eine zentrale Stelle, an der sich Aktionen für eine Taste registrieren lassen, z. B. über glfwSetKeyCallback oder einen Vergleich mit dem Zustand des letzten Frames.",
+    modules: ["game"],
+    directions: ["foundation"],
+    type: "infra",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "chunk-remeshing",
+    title: "Chunk neu meshen",
+    description: "Der ChunkStreamer kann einen schon geladenen Chunk neu meshen: Mesh aus den aktuellen Blockdaten erzeugen und das ChunkObject im Renderer ersetzen. Bisher wird ein Chunk nur einmal beim Laden gemesht. Gebraucht wird das, wenn sich Blöcke ändern oder ein Nachbarchunk nachgeladen wird. Mehrere Anfragen für denselben Chunk im selben Frame werden zusammengefasst.",
+    modules: ["game", "rendering"],
+    directions: ["foundation"],
+    type: "infra",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "chunk-submeshes",
+    title: "Mehrere Meshes pro Chunk",
+    description: "Ein Chunk besteht bisher aus genau einem Mesh mit Position und Blocktyp pro Vertex. Normale und Texturkoordinaten leitet der Chunk-Shader aus der Weltposition ab, das klappt nur bei achsenparallelen Würfelflächen. MeshData und ChunkObject werden so erweitert, dass ein Chunk mehrere Teilmeshes haben kann, z. B. undurchsichtig, Wasser und Deko, jeweils mit eigenem Shader. Das Vertexformat lässt sich um weitere Attribute ergänzen, z. B. Texturkoordinaten oder AO-Werte. Der Renderer zeichnet die Teilmeshes in getrennten Durchgängen.",
+    modules: ["meshing", "rendering"],
+    directions: ["foundation"],
+    type: "refactor",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "dirt-layer",
+    title: "Erdschicht unter dem Gras",
+    description: "Unter dem Grasblock liegen einige Blöcke Erde, darunter Stein. Bisher setzt die HeightStage nur Stein und Gras, obwohl Blocktyp und Textur für Erde schon existieren. Die Dicke der Schicht ist fest oder schwankt leicht per Noise.",
+    modules: ["generation"],
+    directions: ["foundation"],
+    type: "feature",
     size: "S",
     dependencies: []
   }
