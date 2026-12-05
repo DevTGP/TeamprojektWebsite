@@ -1281,6 +1281,16 @@ const FEATURES = [
     type: "recherche",
     size: "S",
     dependencies: []
+  },
+  {
+    id: "pause-generation",
+    title: "Terraingenerierung pausieren",
+    description: "Per Hotkey (z. B. F6) wird die Terraingenerierung angehalten. Der ChunkStreamer erzeugt dann keine neuen Chunks mehr, bisher entsteht ein Chunk pro Frame. Bereits geladene Chunks bleiben sichtbar, und die Kamera lässt sich weiter frei bewegen. Derselbe Hotkey setzt die Generierung fort, fehlende Chunks werden danach wie gewohnt nachgeladen. Sobald Chunk-Streaming umgesetzt ist, werden während der Pause auch keine Chunks entladen. So lässt sich ein Zwischenstand in Ruhe untersuchen.",
+    modules: ["game"],
+    directions: ["foundation"],
+    type: "debug",
+    size: "S",
+    dependencies: []
   }
 ];
 
