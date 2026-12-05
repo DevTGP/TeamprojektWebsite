@@ -1,0 +1,13 @@
+services:
+  teamprojekt-aufgaben:
+    build: .
+    container_name: teamprojekt-aufgaben
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    networks:
+      - local-web
+
+networks:
+  local-web:
+    external: true

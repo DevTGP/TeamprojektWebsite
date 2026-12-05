@@ -1,0 +1,2222 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feature-Pool – Prozedurale Blockwelt</title>
+<!--
+  Pflege der Features: Array FEATURES im <script> bearbeiten und committen, das Deployment läuft automatisch.
+  Schema eines Eintrags:
+    {
+      id: "face-culling",                 // eindeutig, kebab-case, wird für Abhängigkeiten genutzt
+      title: "Face Culling im Mesher",
+      description: "Zwei bis drei Sätze, was das Feature können soll.",  // Zeilen mit "- " werden zur Aufzählung
+      modules: ["meshing"],               // ein oder mehrere Module
+      directions: ["performance"],        // eine oder mehrere Vertiefungen bzw. "foundation" / "mandatory"
+      type: "optimierung",                // genau ein Typ
+      size: "M",                          // "S" | "M" | "L"
+      dependencies: ["chunk-verwaltung"]  // ids anderer Features, sonst []
+    }
+  Unbekannte Modul-/Typwerte erscheinen automatisch als zusätzlicher Filter.
+-->
+<style>
+:root {
+  --bg: #f3f5f4;
+  --surface: #ffffff;
+  --ink: #1b2422;
+  --mute: #5b6865;
+  --line: #d3dbd8;
+  --accent: #17666f;
+  --accent-soft: #dcebec;
+  --block: #7a8f5a;
+  --block-empty: #d3dbd8;
+  --warn: #a4462b;
+  --flash: #fff3c4;
+  --dir-realistic: #3d7a3a;
+  --dir-detailed: #8a6326;
+  --dir-graphics: #b23f75;
+  --dir-multiplayer: #2c6aad;
+  --dir-editing: #7f4aa6;
+  --dir-performance: #b5541c;
+  --dir-foundation: #66736f;
+  --dir-mandatory: #17666f;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121917;
+    --surface: #18211f;
+    --ink: #e4ecea;
+    --mute: #9aa9a5;
+    --line: #2d3a37;
+    --accent: #5cc3cf;
+    --accent-soft: #1d3436;
+    --block: #9fbb72;
+    --block-empty: #2d3a37;
+    --warn: #e38a6b;
+    --flash: #3b3720;
+    --dir-realistic: #7cbf6f;
+    --dir-detailed: #c99a52;
+    --dir-graphics: #e57aa9;
+    --dir-multiplayer: #6fa6e8;
+    --dir-editing: #b58ad6;
+    --dir-performance: #e8894f;
+    --dir-foundation: #9aa9a5;
+    --dir-mandatory: #5cc3cf;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+.page { max-width: 960px; margin: 0 auto; padding: 40px 20px 80px; }
+
+h1, .feature-title {
+  font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+h1 { font-size: 2.1rem; line-height: 1.15; margin: 0; }
+.subtitle { margin: 6px 0 0; color: var(--mute); max-width: 64ch; }
+
+/* Toolbar */
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 28px -20px 0;
+  padding: 16px 20px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.search-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.search {
+  flex: 1 1 280px;
+  font: inherit;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.count { color: var(--mute); font-size: 0.92rem; white-space: nowrap; }
+.reset {
+  font: inherit;
+  font-size: 0.92rem;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.reset:hover { border-color: var(--accent); }
+.reset:disabled { opacity: 0.45; cursor: default; border-color: var(--line); }
+
+.filters { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin-top: 14px; align-items: baseline; }
+.filter-label { color: var(--mute); font-size: 0.9rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font: inherit;
+  font-size: 0.88rem;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.chip:hover { border-color: var(--accent); }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.chip .n { color: var(--mute); margin-left: 4px; font-size: 0.8rem; }
+.chip[aria-pressed="true"] .n { color: inherit; opacity: 0.8; }
+:is(.chip, .reset, .dep):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Feature list */
+.list { list-style: none; margin: 0; padding: 0; }
+.feature {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 20px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 220px;
+}
+.feature.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+.feature-title { font-size: 1.2rem; margin: 0; line-height: 1.3; }
+.feature-desc { grid-column: 1 / -1; margin: 4px 0 0; max-width: 72ch; }
+.feature-desc p { margin: 0 0 6px; }
+.feature-desc ul { margin: 0 0 8px; padding-left: 20px; }
+.feature-desc li { margin: 1px 0; }
+.feature-desc > :last-child { margin-bottom: 0; }
+
+.tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.85rem; }
+.tag-module { padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.tag-type { padding: 1px 8px; border-radius: 4px; background: var(--accent-soft); color: var(--ink); }
+
+/* Size as a stack of blocks: the one visual signature of the page */
+.size { display: flex; align-items: flex-end; gap: 8px; color: var(--mute); font-size: 0.85rem; }
+.blocks { display: grid; grid-template-columns: repeat(3, 10px); gap: 2px; align-items: end; }
+.blocks span { width: 10px; background: var(--block-empty); border-radius: 1px; }
+.blocks span:nth-child(1) { height: 10px; }
+.blocks span:nth-child(2) { height: 16px; }
+.blocks span:nth-child(3) { height: 22px; }
+.blocks span.on { background: var(--block); }
+
+.deps { grid-column: 1 / -1; margin-top: 6px; font-size: 0.9rem; color: var(--mute); }
+.deps ul { display: inline; list-style: none; margin: 0; padding: 0; }
+.deps li { display: inline; }
+.deps li + li::before { content: ", "; }
+.dep {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.dep-missing { color: var(--warn); }
+
+.empty { padding: 48px 0; color: var(--mute); max-width: 60ch; }
+.empty p { margin: 0 0 12px; }
+
+
+/* Status and assignees per feature */
+.progress { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 10px; font-size: 0.88rem; }
+.progress-field { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.progress-label { color: var(--mute); }
+.status-select {
+  font: inherit;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.status-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.status-select[data-status="in-progress"] { border-color: var(--accent); background: var(--accent-soft); }
+.status-select[data-status="done"] { border-color: var(--block); }
+.feature.is-done .feature-title { color: var(--mute); }
+.person {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--mute);
+  cursor: pointer;
+}
+.person:hover { border-color: var(--accent); color: var(--ink); }
+.person[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.person:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Directions (Vertiefungen) */
+.tag-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+}
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+
+/* Tabs */
+.page.wide { max-width: 1360px; }
+.tabs { display: flex; gap: 4px; margin-top: 24px; border-bottom: 1px solid var(--line); }
+.tab {
+  font: inherit;
+  padding: 8px 14px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--mute);
+  cursor: pointer;
+}
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#view-list .toolbar { margin-top: 0; }
+
+/* Graph view */
+.graph-intro { color: var(--mute); max-width: 80ch; margin: 16px 0 0; }
+.graph-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; margin-top: 16px; align-items: start; }
+.graph-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.graph-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9rem;
+  color: var(--mute);
+}
+.graph-controls label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.graph-controls input { accent-color: var(--accent); }
+.graph-wrap svg { display: block; width: 100%; height: auto; }
+
+.g-member { stroke-width: 1.2; opacity: 0.22; }
+.g-dep { stroke: var(--mute); stroke-width: 1.2; fill: none; opacity: 0.6; }
+.graph:not(.show-deps) .g-dep { display: none; }
+.g-node { cursor: pointer; }
+.g-node .shape { stroke: var(--surface); stroke-width: 2; }
+.g-node .ring { fill: none; stroke: transparent; stroke-width: 2; }
+.g-label, .g-hub-label {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.g-label { font-size: 13px; display: none; }
+.g-hub-label { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif; font-size: 18px; font-weight: 600; }
+.graph.show-labels .g-label,
+.g-node.hl .g-label,
+.g-node.pre .g-label,
+.g-node.sel .g-label,
+.g-node:hover .g-label,
+.g-node:focus-visible .g-label { display: block; }
+.g-node .g-label.culled { display: none; }
+.g-node:hover .g-label.culled,
+.g-node:focus-visible .g-label.culled { display: block; }
+.g-hub { cursor: pointer; }
+.g-hub .g-hub-label { pointer-events: auto; }
+.g-hub .hub-dot { stroke-width: 6; }
+.g-hub rect.hub-dot { stroke: none; }
+.g-hub.on .hub-ring { stroke: var(--ink); }
+.g-hub.on circle.hub-dot { fill: var(--c) !important; }
+.g-hub .hub-ring { fill: none; stroke: transparent; stroke-width: 2.5; }
+.g-node:focus, .g-hub:focus { outline: none; }
+.g-node:focus-visible .ring, .g-hub:focus-visible .hub-ring { stroke: var(--accent); stroke-dasharray: none; }
+
+.graph.has-sel .g-node:not(.hl):not(.pre):not(.sel) { opacity: 0.14; }
+.graph.has-sel .g-member:not(.hl) { opacity: 0.04; }
+.graph.has-sel .g-member.hl { opacity: 0.45; }
+.graph.has-sel .g-dep:not(.hl) { opacity: 0.08; }
+.g-node.pre .ring { stroke: var(--ink); stroke-dasharray: 3 2; }
+.g-node.sel .ring { stroke: var(--ink); stroke-width: 3; }
+
+.panel { font-size: 0.93rem; position: sticky; top: 16px; }
+.panel section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
+.panel h2, .panel h3 { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif; font-weight: 600; margin: 0 0 8px; }
+.panel h2 { font-size: 1.15rem; line-height: 1.3; }
+.panel h3 { font-size: 0.98rem; margin-top: 14px; }
+.panel section > h3:first-child { margin-top: 0; }
+.panel p { margin: 0 0 8px; }
+.panel .hint { color: var(--mute); }
+.stats { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 12px; margin: 0; }
+.stats dt { color: var(--mute); }
+.stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.stats .total { font-weight: 600; color: var(--ink); }
+.panel-list { list-style: none; padding: 0; margin: 6px 0 0; }
+.panel-list li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.panel-list .dots { display: inline-flex; gap: 2px; }
+.linkish {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.linkish:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.overview { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.overview th, .overview td { padding: 4px 0 4px 8px; text-align: right; border-bottom: 1px solid var(--line); font-weight: 400; }
+.overview th:first-child, .overview td:first-child { text-align: left; }
+.overview thead th { color: var(--mute); font-size: 0.85rem; }
+.overview tr:last-child td { border-bottom: 0; }
+.overview .name { display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; }
+.panel details { margin-top: 10px; }
+.panel summary { cursor: pointer; color: var(--accent); }
+.panel summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.legend { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.legend li { display: flex; gap: 10px; align-items: center; }
+.legend svg { flex: none; }
+.detail-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; font-size: 0.85rem; }
+.panel .feature-desc { margin: 0 0 8px; }
+.panel-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+
+@media (max-width: 960px) {
+  .graph-layout { grid-template-columns: 1fr; }
+  .panel { position: static; }
+}
+@media (max-width: 600px) {
+  h1 { font-size: 1.7rem; }
+  .filters { grid-template-columns: 1fr; gap: 4px; }
+  .filters .chips { margin-bottom: 8px; }
+  .toolbar { position: static; }
+  .feature { grid-template-columns: 1fr; scroll-margin-top: 16px; }
+  .size { order: -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feature.flash { animation: none; background: var(--flash); }
+  html { scroll-behavior: auto; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Feature-Pool</h1>
+    <p class="subtitle">Offene Features der prozeduralen Blockwelt nach Meilenstein 1. Mit Suche und Filtern findest du, was du als Nächstes übernehmen kannst.</p>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Ansicht">
+    <button class="tab" type="button" role="tab" id="tab-list" aria-controls="view-list" aria-selected="true">Liste</button>
+    <button class="tab" type="button" role="tab" id="tab-graph" aria-controls="view-graph" aria-selected="false" tabindex="-1">Vertiefungen</button>
+  </div>
+
+  <section id="view-list" role="tabpanel" aria-labelledby="tab-list">
+  <div class="toolbar">
+    <div class="search-row">
+      <input id="search" class="search" type="search" placeholder="Titel oder Beschreibung durchsuchen" aria-label="Features durchsuchen" autocomplete="off">
+      <span id="count" class="count" aria-live="polite"></span>
+      <button id="reset" class="reset" type="button">Filter zurücksetzen</button>
+    </div>
+    <div class="filters">
+      <span class="filter-label" id="label-modules">Modul</span>
+      <div class="chips" id="filter-modules" role="group" aria-labelledby="label-modules"></div>
+      <span class="filter-label" id="label-type">Typ</span>
+      <div class="chips" id="filter-type" role="group" aria-labelledby="label-type"></div>
+      <span class="filter-label" id="label-size">Größe</span>
+      <div class="chips" id="filter-size" role="group" aria-labelledby="label-size"></div>
+      <span class="filter-label" id="label-directions">Vertiefung</span>
+      <div class="chips" id="filter-directions" role="group" aria-labelledby="label-directions"></div>
+    </div>
+  </div>
+
+  <main>
+    <ul id="list" class="list"></ul>
+    <div id="empty" class="empty" hidden></div>
+  </main>
+  </section>
+
+  <section id="view-graph" role="tabpanel" aria-labelledby="tab-graph" hidden>
+    <p class="graph-intro">Jedes Feature ist einer oder mehreren Vertiefungen zugeordnet. In der Mitte liegen Fundament und Pflicht, die jede Richtung braucht. Wähle eine oder mehrere Vertiefungen, um zu sehen, was dafür zu bauen wäre.</p>
+    <div class="graph-layout">
+      <div class="graph-wrap">
+        <div class="graph-controls">
+          <label><input type="checkbox" id="toggle-deps"> Abhängigkeiten anzeigen</label>
+          <label><input type="checkbox" id="toggle-labels"> Alle Beschriftungen</label>
+          <button id="graph-clear" class="reset" type="button" disabled>Auswahl aufheben</button>
+        </div>
+        <svg id="graph" class="graph" role="group" aria-label="Graph der Features nach Vertiefung"></svg>
+      </div>
+      <aside id="panel" class="panel" aria-live="polite"></aside>
+    </div>
+  </section>
+</div>
+
+<script>
+// ===== FEATURES =====
+// New entries are added here only after approval.
+const FEATURES = [
+  {
+    id: "backface-culling",
+    title: "Backface Culling aktivieren",
+    description: "OpenGL verwirft Dreiecke, deren Rückseite zur Kamera zeigt (GL_CULL_FACE mit GL_BACK und GL_CCW). Der Mesher legt die Flächen schon jetzt von außen gesehen gegen den Uhrzeigersinn an. Es reicht deshalb, Culling an derselben Stelle zu aktivieren, an der auch der Depth-Test eingeschaltet wird. Die übrigen GpuObjects (z. B. das Beispielhaus) müssen danach weiterhin vollständig zu sehen sein.",
+    modules: ["rendering"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "greedy-meshing",
+    title: "Greedy Meshing",
+    description: "Der Mesher fasst benachbarte sichtbare Flächen zu möglichst großen Rechtecken zusammen, wenn sie gleich ausgerichtet sind und denselben Blocktyp haben. Bisher entsteht pro Blockfläche ein eigenes Quad, das senkt die Vertexzahl pro Chunk deutlich. Der Chunk-Shader berechnet die Texturkoordinaten aus den Weltkoordinaten und kachelt sie. Große Quads werden deshalb ohne Änderung am Shader richtig texturiert. Die Mesher-Tests müssen an die neue Ausgabe angepasst werden.",
+    modules: ["meshing"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "L",
+    dependencies: ["hidden-face-culling-intern"]
+  },
+  {
+    id: "frustum-culling",
+    title: "Frustum Culling",
+    description: "Vor dem Zeichnen prüft der Renderer für jeden Chunk, ob dessen Bounding Box (16³ Blöcke) im Sichtkegel der Kamera liegt. Chunks außerhalb davon werden nicht gezeichnet. Die Ebenen des Sichtkegels werden einmal pro Frame aus dem Produkt von Projection- und View-Matrix bestimmt.",
+    modules: ["rendering"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "hidden-face-culling-intern",
+    title: "Internes Hidden Face Culling",
+    description: "Der Mesher erzeugt eine Blockfläche nur noch, wenn in Richtung dieser Fläche ein Luftblock angrenzt. Flächen zwischen zwei soliden Blöcken fallen also weg. Am Chunkrand bleiben die Flächen vorerst stehen. Im Code ist die Stelle schon vorbereitet (isFaceVisible in mesher.cpp). Den Test AdjacentBlocksKeepAllFacesInM1 ersetzt ein Test für das neue Verhalten.",
+    modules: ["meshing"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "hidden-face-culling-extern",
+    title: "Externes Hidden Face Culling",
+    description: "Für Blöcke am Chunkrand schaut der Mesher in den angrenzenden Chunk. Liegt dort ein solider Block, fällt die Fläche weg. Dafür muss das Meshing die Nachbarchunks lesen können, ohne sie zu kopieren. Bisher liegen sie nur in der Map des ChunkStreamer. Ein Chunk wird erst gemesht, wenn alle sechs Nachbarchunks geladen sind. Der äußerste Ring der geladenen Chunks bleibt deshalb unsichtbar.",
+    modules: ["meshing", "game"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "L",
+    dependencies: ["hidden-face-culling-intern"]
+  },
+  {
+    id: "parallel-chunk-generation",
+    title: "Parallele Chunk-Generierung",
+    description: "Chunks werden in Worker-Threads generiert. Bisher erzeugt der Hauptthread einen Chunk pro Frame. Das Meshing bleibt im Hauptthread: Er übernimmt die fertigen Chunks, mesht sie und gibt sie ans Rendering weiter, weil nur er den OpenGL-Kontext hat. Dafür muss die Generierung threadsicher sein. Statischer, veränderbarer Zustand wie PerlinNoise::m_frequency darf während der Generierung nur gelesen werden.",
+    modules: ["game", "generation"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "occlusion-culling",
+    title: "Occlusion Culling",
+    description: "Der Renderer zeichnet keine Chunks, die zwar im Sichtkegel liegen, aber vollständig von anderen Chunks verdeckt sind, z. B. Höhlen unter der Oberfläche oder Terrain hinter einem Berg. Das Verfahren filtert das Ergebnis des Frustum Culling weiter. Welches Verfahren eingesetzt wird (z. B. ein Sichtbarkeitsgraph auf der CPU oder ein Hi-Z-Buffer auf der GPU), entscheidet, wer das Feature übernimmt.",
+    modules: ["rendering"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "L",
+    dependencies: ["frustum-culling"]
+  },
+  {
+    id: "metrics-basic",
+    title: "Performance-Metriken: Basis",
+    description: "Ein Overlay im Fenster lässt sich per Hotkey (z. B. F3) ein- und ausblenden. Es zeigt direkt gemessene Werte, die in jedem Frame neu erfasst werden:\n- FPS (Mittel über die letzte Sekunde)\n- Frame-Zeit des letzten Frames in ms\n- Geladene Chunks\n- Gezeichnete Chunks (nach Culling)\n- Vertices gesamt (alle geladenen Chunk-Meshes)\n- Gezeichnete Vertices pro Frame\n- Draw Calls pro Frame\n- Chunks, die noch auf Generierung warten",
+    modules: ["app", "game", "rendering"],
+    directions: ["foundation", "performance"],
+    type: "infra",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "metrics-extended",
+    title: "Performance-Metriken: Erweitert",
+    description: "Eine zweite Overlay-Stufe (z. B. zweiter Druck auf den Hotkey) zeigt zusätzlich die folgenden Werte. Damit lassen sich die Optimierungen vorher und nachher vergleichen.\nAbgeleitete Metriken:\n- Vertices pro Chunk (Durchschnitt)\n- Dreiecke gesamt (Vertices / 3, da ohne Index-Buffer)\n- Culling-Quote: gezeichnete / geladene Chunks\n- Frame-Zeit Min / Ø / Max über die letzte Sekunde\n- Speicher der Chunk-Meshes auf der GPU (Vertices × Vertexgröße)\n- Speicher der Blockdaten (geladene Chunks × 16³ Blöcke)\n- Durchsatz: geladene Chunks pro Sekunde\nAufwendige Messungen (jeweils Ø / Max):\n- CPU-Zeit für die Generierung eines Chunks\n- CPU-Zeit für das Meshing eines Chunks\n- Zeit für den Upload eines Chunk-Meshes auf die GPU\n- CPU-Zeit pro Frame, aufgeteilt in Update und Render\n- GPU-Zeit pro Frame (OpenGL Timer Query)",
+    modules: ["app", "game", "generation", "meshing", "rendering"],
+    directions: ["performance"],
+    type: "infra",
+    size: "L",
+    dependencies: ["metrics-basic"]
+  },
+  {
+    id: "debug-wireframe",
+    title: "Debug: Wireframe-Modus",
+    description: "Per Hotkey (z. B. F4) wird die gesamte Szene als Drahtgitter gezeichnet, z. B. über glPolygonMode mit GL_LINE. Derselbe Hotkey schaltet wieder in die normale Darstellung zurück. So lässt sich prüfen, welche Dreiecke Meshing und Culling erzeugen.",
+    modules: ["game", "rendering"],
+    directions: ["foundation"],
+    type: "debug",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "debug-chunk-borders",
+    title: "Debug: Chunkgrenzen anzeigen",
+    description: "Per eigenem Hotkey (z. B. F5) werden die Grenzen aller geladenen Chunks als Drahtgitter in einer eigenen Farbe über die Szene gezeichnet. Derselbe Hotkey blendet sie wieder aus. Neben den Kanten bekommen die Seitenflächen eines Chunks Gitterlinien im Abstand von 2 Blöcken. So ist die Grenze zwischen zwei Chunks wie in Minecraft als Fläche zu erkennen und nicht nur als Rahmen. Die Linien werden unabhängig vom Wireframe-Modus gezeichnet.",
+    modules: ["game", "rendering"],
+    directions: ["foundation"],
+    type: "debug",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "configuration",
+    title: "Konfigurierbarkeit über JSON-Configs",
+    description: "Alle einstellbaren Werte stehen in zwei JSON-Configs: player.json und game.json. Beide liegen im Repo. Zu jeder gibt es eine Override-Datei, die nicht ins Repo kommt (.gitignore). Ist in einem Override ein Wert gesetzt, ersetzt er den Wert aus der normalen Config. Bei einer neuen Version werden die Overrides als leere Vorlage neu erzeugt, schon gesetzte Werte werden dabei verworfen. app lädt die Configs beim Programmstart und reicht die Werte an die Module weiter. Mit welcher Bibliothek das JSON gelesen wird, entscheidet, wer das Feature übernimmt.\nplayer.json:\n- Sichtfeld (FOV)\n- VSync\n- FPS-Grenze\n- Render Distance\n- Mausempfindlichkeit\n- Fluggeschwindigkeit\n- Fenstergröße\ngame.json:\n- Seed\n- Chunk-Dimensionen (verlangt einen dynamischen Blockspeicher in Chunk statt des festen 16³-Arrays)\n- Perlin-Noise-Frequenz\n- Höhenbereich des Terrains\n- Near- und Far-Plane der Projektion",
+    modules: ["app", "game", "generation", "rendering", "world"],
+    directions: ["foundation"],
+    type: "feature",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "fps-limit",
+    title: "FPS-Begrenzung",
+    description: "Die Hauptschleife begrenzt die Bildrate auf eine einstellbare FPS-Grenze. Ein Wert von 0 bedeutet unbegrenzt. Bis die Konfigurierbarkeit umgesetzt ist, steht die Grenze als Konstante im Code, danach kommt sie aus der player.json. Die Wartezeit zwischen den Frames muss auch unter Windows genau genug sein, dort ist die Standard-Timerauflösung grob.",
+    modules: ["app"],
+    directions: ["foundation"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "chunk-streaming",
+    title: "Chunk-Streaming um den Spieler",
+    description: "Der ChunkStreamer lädt Chunks nicht mehr fest um den Ursprung, sondern innerhalb der Render Distance um den Chunk, in dem sich der Spieler befindet. Wechselt der Spieler den Chunk, werden fehlende Chunks nachgeladen, die nächstgelegenen zuerst. Chunks außerhalb der Render Distance werden entladen, also Blockdaten und Render-Objekt. Wann genau entladen wird (sofort oder mit Puffer), entscheidet, wer das Feature übernimmt.",
+    modules: ["game"],
+    directions: ["foundation", "performance"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "skip-empty-chunks",
+    title: "Leere Chunks überspringen",
+    description: "Chunks, die garantiert nur Luft enthalten, werden nicht gemesht und landen auch nicht als leeres Render-Objekt im Renderer. Das betrifft:\n- Chunks komplett über der maximalen Terrainhöhe: Sie werden gar nicht erst generiert.\n- Chunks, die nach der Generierung nur Luft enthalten\nDer ChunkStreamer merkt sich ihre Koordinaten trotzdem als geladen, damit sie nicht erneut angefragt werden. Beim Entladen fallen auch diese Einträge weg. Für das Externe Hidden Face Culling zählt ein übersprungener Chunk als Luft.",
+    modules: ["game", "generation"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "heightmap-cache",
+    title: "Heightmap-Cache",
+    description: "Die Höhenwerte werden pro Chunk-Spalte (X/Z) nur einmal berechnet und in einer Hashmap gespeichert. Schlüssel sind die Spaltenkoordinaten. Alle Chunks einer Spalte, die übereinanderliegen, nutzen dieselbe Heightmap. Der Noise wird also nicht für jeden Chunk neu ausgewertet. Für die Hashmap braucht es eine Hash-Funktion für die Spaltenkoordinaten, ChunkCoordinates hat bisher nur einen Vergleichsoperator. Wird parallel generiert, muss der Zugriff auf den Cache threadsicher sein. Einträge werden nicht wieder entfernt, der Cache wächst mit der erkundeten Fläche.",
+    modules: ["generation"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "network-foundation",
+    title: "Netzwerk-Grundlage",
+    description: "Ein neues Modul network verbindet mehrere Spielinstanzen als Listen-Server: Eine Instanz ist Host und spielt selbst mit, die anderen verbinden sich per IP und Port. Das Modul übernimmt Verbindungsaufbau und -abbau, das Senden und Empfangen von Nachrichten und deren Serialisierung. Spiellogik enthält es nicht. Tritt ein Spieler bei, schickt ihm der Host den Seed, der Client generiert die Welt lokal. Die Netzwerkverarbeitung darf die Hauptschleife nicht blockieren. Die Host-Logik ist so gekapselt, dass ein dedizierter Server sie später übernehmen kann. Empfohlen wird ENet: Es läuft über UDP und stellt Pakete wahlweise zuverlässig und in Reihenfolge zu, z. B. für Beitritt und Seed, oder unzuverlässig, z. B. für Positionen.",
+    modules: ["network"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "player-sync",
+    title: "Player-Synchronisation",
+    description: "Jede Instanz sendet regelmäßig Position und Blickrichtung des eigenen Spielers. Andere Spieler werden als einfaches Modell (z. B. Quader) an ihrer übertragenen Position gezeichnet. Zwischen zwei Updates wird ihre Position interpoliert, damit die Bewegung flüssig wirkt. Verlässt ein Spieler die Sitzung, verschwindet sein Modell.",
+    modules: ["network", "game", "rendering"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "L",
+    dependencies: ["network-foundation"]
+  },
+  {
+    id: "dedicated-server",
+    title: "Dedizierter Server",
+    description: "Zusätzlich zum Listen-Server gibt es eine eigene Server-Exe ohne Fenster. Sie kann dauerhaft auf einem Linux-Server laufen, z. B. in Docker. Alle Spieler verbinden sich als Clients. Der Server reicht nur Daten weiter: Er schickt beitretenden Spielern den Seed und verteilt die Spielerpositionen. Er generiert nichts und linkt weder game, generation noch rendering. Für den Server wird ein UDP-Port freigegeben.",
+    modules: ["network", "app"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "M",
+    dependencies: ["network-foundation"]
+  },
+  {
+    id: "cross-device-determinism",
+    title: "Geräteübergreifender Determinismus",
+    description: "Derselbe Seed erzeugt mit MSVC, GCC und Clang bitgenau dieselbe Welt. Dazu gehört:\n- Der Seed fließt in den Hash der Generierung ein. Bisher ist GenerationPipeline::SEED nur deklariert und wird nirgends verwendet.\n- procvoxelworld_generation wird mit -ffp-contract=off (GCC/Clang) bzw. /fp:precise (MSVC) übersetzt. Fast-Math-Optionen sind verboten.\n- Rechencode der Generierung steht nur in .cpp-Dateien des Targets generation.\n- Ein Unit-Test vergleicht generierte Werte bitgenau mit fest hinterlegten Referenzwerten. Die CI führt ihn unter Windows (MSVC) und Linux aus. Ein Windows-Job fehlt bisher.\nNicht deterministisch zwischen MSVC und GCC, deshalb in der Generierung verboten:\n- Winkelfunktionen: std::sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh\n- Exponential und Logarithmus: std::exp, exp2, expm1, log, log2, log10, log1p, pow, cbrt, hypot\n- Sonderfunktionen: std::erf, erfc, tgamma, lgamma\n- glm-Funktionen, die auf diese zurückgreifen (z. B. glm::sin, glm::pow)\n- long double: 64 Bit unter MSVC, 80 Bit unter GCC auf x86-64\n- long und unsigned long: 32 Bit unter MSVC, 64 Bit unter Linux. Stattdessen Typen fester Breite (std::int32_t usw.) verwenden.\n- Verteilungen aus <random> (uniform_int_distribution, uniform_real_distribution, normal_distribution usw.), dazu std::rand/std::srand und std::random_device\n- std::hash und die Iterationsreihenfolge von std::unordered_map/unordered_set, sobald sie die Welt beeinflussen\n- std::sort bei gleichen Schlüsseln. Bei Bedarf std::stable_sort nehmen.\n- Unspezifizierte Auswertungsreihenfolge von Funktionsargumenten, z. B. f(next(), next()) mit einem Zufallsgenerator mit Zustand\nErlaubt:\n- Grundrechenarten + − × ÷\n- std::sqrt, std::fma\n- std::floor, ceil, trunc, round, fmod, ldexp, frexp, abs, min, max, clamp\n- Ganzzahlarithmetik mit Typen fester Breite\n- Zufallsengines aus <random>, z. B. std::mt19937",
+    modules: ["generation", "tests", "ci"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "player-model",
+    title: "Spielermodell",
+    description: "Andere Spieler werden statt als Quader als menschenähnliches Modell gezeichnet. Es besteht aus Kopf, Rumpf, Armen und Beinen. Der Kopf folgt der übertragenen Blickrichtung (Pitch und Yaw), der Körper dreht sich nur um die Hochachse. So ist erkennbar, wohin ein Mitspieler schaut.",
+    modules: ["rendering", "game"],
+    directions: ["multiplayer", "graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: ["player-sync"]
+  },
+  {
+    id: "collision-flight",
+    title: "Kollision im Flugmodus",
+    description: "Der Spieler bekommt eine Bounding Box (z. B. 0,6 × 1,8 × 0,6 Blöcke) und kann nicht mehr durch solide Blöcke fliegen. Die Bewegung wird nacheinander für jede Achse aufgelöst, sodass der Spieler an Wänden entlanggleitet, statt stecken zu bleiben. Controls berechnet dafür nur noch die gewünschte Bewegung. Die Kollision prüft sie und übernimmt erst dann die Position. Gebraucht wird eine Blockabfrage über Weltkoordinaten, auch über Chunkgrenzen hinweg. Chunks, die noch nicht geladen sind, gelten als solide. Kollision und Physik liegen in einem neuen Modul physics ohne OpenGL-Abhängigkeit, damit auch der dedizierte Server sie nutzen kann.",
+    modules: ["physics", "game", "world"],
+    directions: ["editing"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "physics-movement",
+    title: "Physik: Laufen, Springen, Schwerkraft",
+    description: "Ein Hotkey (z. B. F) wechselt reihum zwischen drei Bewegungsmodi:\n- Laufen: Schwerkraft wirkt, der Spieler steht auf Blöcken, kann springen und bewegt sich horizontal mit fester Laufgeschwindigkeit. Von Kanten fällt er bis zum nächsten Boden.\n- Fliegen: freie Bewegung ohne Schwerkraft, mit Kollision\n- Spectator: freie Bewegung ohne Schwerkraft und ohne Kollision, also auch durch Blöcke hindurch\nDie Physik liegt wie die Kollision im Modul physics.",
+    modules: ["physics", "game"],
+    directions: ["editing"],
+    type: "feature",
+    size: "M",
+    dependencies: ["collision-flight"]
+  },
+  {
+    id: "server-side-physics",
+    title: "Serverseitige Kollision und Physik",
+    description: "Die Clients berechnen Kollision und Physik weiterhin selbst und senden ihre Position samt Bewegungsmodus. Der dedizierte Server prüft jede Positionsänderung auf Plausibilität. Unplausibel sind z. B. Bewegung durch solide Blöcke außerhalb des Spectator-Modus, eine zu große Strecke pro Zeit oder Schweben ohne Boden im Laufmodus. Der Spectator-Modus ist im Multiplayer erlaubt: Meldet ein Client ihn, akzeptiert der Server auch Bewegung durch Blöcke. Bei einem Verstoß setzt der Server den Spieler auf die letzte gültige Position zurück. Dafür generiert er die Welt um die Spieler selbst aus dem Seed. Der Server bleibt ein eigenes CMake-Executable auf demselben Branch und linkt nur network, generation, world und physics, also kein rendering und kein glfw.",
+    modules: ["network", "generation", "physics", "app"],
+    directions: ["multiplayer", "editing"],
+    type: "feature",
+    size: "L",
+    dependencies: ["dedicated-server", "physics-movement", "cross-device-determinism"]
+  },
+  {
+    id: "block-breaking",
+    title: "Blöcke abbauen",
+    description: "Mit der linken Maustaste baut der Spieler den Block ab, auf den er schaut. Den Zielblock bestimmt ein Raycast entlang der Blickrichtung bis zu einer maximalen Reichweite (z. B. 5 Blöcke). Dafür eignet sich Voxel-Traversal nach Amanatides & Woo, der Strahl läuft dabei Block für Block. Der anvisierte Block wird mit einem Umriss markiert. Der Block wird zu Luft, der betroffene Chunk wird neu gemesht und hochgeladen. Liegt der Block am Chunkrand, gilt das auch für den angrenzenden Chunk, sobald Externes Hidden Face Culling umgesetzt ist. Das Speichern der Änderungen über das Entladen hinaus und die Übertragung im Multiplayer sind eigene Features.",
+    modules: ["game", "world", "meshing", "rendering"],
+    directions: ["editing"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "block-changes-storage",
+    title: "Blockänderungen speichern",
+    description: "Abgebaute Blöcke bleiben auch nach dem Entladen eines Chunks weg. Änderungen werden pro Chunk als Liste aus Blockposition und neuem Blocktyp gespeichert und nach jeder Generierung des Chunks wieder angewendet. Die Liste bleibt erhalten, wenn der Chunk entladen wird. Ein Chunk mit Änderungen wird nicht als leer übersprungen. Die Änderungen werden nur im Speicher gehalten und gehen beim Beenden verloren.",
+    modules: ["world", "game"],
+    directions: ["editing"],
+    type: "feature",
+    size: "M",
+    dependencies: ["block-breaking"]
+  },
+  {
+    id: "block-changes-sync",
+    title: "Blockänderungen synchronisieren",
+    description: "Baut ein Spieler einen Block ab, wird die Änderung (Position und neuer Blocktyp) zuverlässig an alle anderen Spieler übertragen. Dort wird sie angewendet und der Chunk neu gemesht. Wer später beitritt, bekommt neben dem Seed alle bisherigen Änderungen. Dafür hält der Host bzw. der dedizierte Server die Liste der Änderungen vor. Bauen zwei Spieler gleichzeitig denselben Block ab, ist das unkritisch, weil das Ergebnis in beiden Fällen Luft ist.",
+    modules: ["network", "game"],
+    directions: ["multiplayer", "editing"],
+    type: "feature",
+    size: "M",
+    dependencies: ["block-breaking", "block-changes-storage", "network-foundation"]
+  },
+  {
+    id: "trees",
+    title: "Bäume",
+    description: "Auf Grasblöcken werden Bäume nach einer festen Vorlage platziert, also Stamm und Krone in vorgegebener Form. Ob und wo ein Baum steht, ergibt sich aus Seed und Position. Weil Kronen über Chunkgrenzen ragen können, prüft jeder Chunk auch die Baumstandorte der Nachbarchunks und setzt die Blöcke, die in ihm selbst liegen. Dazu kommen die Blocktypen Holz und Laub mit Texturen. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation", "world", "rendering"],
+    directions: ["detailed", "realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "procedural-trees",
+    title: "Prozedurale Bäume",
+    description: "Statt einer festen Vorlage wird jeder Baum aus Seed und Position einzeln geformt: Stammhöhe, Äste und Kronenform variieren. Das Ergebnis bleibt deterministisch, derselbe Seed ergibt dieselben Bäume. Die Platzierung über Chunkgrenzen hinweg übernimmt es von „Bäume“.",
+    modules: ["generation"],
+    directions: ["realistic", "detailed"],
+    type: "feature",
+    size: "L",
+    dependencies: ["trees"]
+  },
+  {
+    id: "water-level",
+    title: "Wasserhöhe",
+    description: "Es gibt einen festen Meeresspiegel. In jeder Blocksäule, deren Terrainhöhe darunter liegt, werden die Blöcke zwischen Terrainoberfläche und Meeresspiegel zu Wasser. So entstehen Meere und überflutete Senken. Höhlen und Tunnel unterhalb der Terrainoberfläche werden dabei nicht mitgeflutet. Dazu kommt der Blocktyp Wasser, der vorerst wie ein undurchsichtiger Block dargestellt wird. Flächen zwischen zwei Wasserblöcken werden nicht erzeugt. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation", "world", "rendering"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "lakes",
+    title: "Seen",
+    description: "Oberhalb des Meeresspiegels entstehen Seen in Senken des Terrains, jeweils mit eigener Wasserhöhe. Eine eigene Noise-Maske legt fest, wo Seebecken liegen, ihre Ufer gehen flach ins Terrain über. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: ["water-level"]
+  },
+  {
+    id: "rivers",
+    title: "Flüsse",
+    description: "Flüsse ziehen sich als zusammenhängende, gewundene Rinnen durchs Terrain. Ein Noise-Band, z. B. die Stellen, an denen ein Noise nahe 0 liegt, legt fest, wo das Bett eingegraben und mit Wasser gefüllt wird. Flüsse münden in Meere oder Seen, die Wasserhöhe im Flussbett fällt dabei nie bergauf. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "L",
+    dependencies: ["water-level"]
+  },
+  {
+    id: "caves",
+    title: "Höhlen",
+    description: "Unter der Oberfläche entstehen zusammenhängende Höhlensysteme. 3D-Noise legt fest, welche Blöcke zu Luft werden. Als Noise dient FBM 3D. Höhlen dürfen gelegentlich an die Oberfläche durchbrechen. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "L",
+    dependencies: ["fbm-3d"]
+  },
+  {
+    id: "ravines",
+    title: "Schluchten",
+    description: "Schluchten sind lange, schmale und tiefe Einschnitte ins Terrain mit steilen Wänden. Verlauf, Breite und Tiefe werden aus Seed und Position bestimmt. Weil eine Schlucht über mehrere Chunks läuft, muss jeder Chunk ihren Verlauf unabhängig von seinen Nachbarn berechnen können. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "biomes",
+    title: "Biome",
+    description: "Eine großräumige Biomkarte, z. B. aus Noise für Temperatur und Feuchtigkeit, teilt die Welt in Biome. Sie steuern Oberflächenblöcke, Höhenverlauf und Baumdichte. An Biomgrenzen gehen die Höhen weich ineinander über, damit keine Abbruchkanten entstehen. Vorgesehene Biome:\n- Flachland\n- Wüste\n- Laubwald\n- Tannenwald\n- Savanne\n- Sumpf (optional)\nNeue Blocktypen wie Sand kommen mit Texturen dazu. Für Laub- und Tannenwald braucht es je eine eigene Baumvorlage. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation", "world", "rendering"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "mountain-ranges",
+    title: "Gebirgszüge",
+    description: "Statt einzelner Hügel entstehen langgezogene Gebirgsketten mit Graten und Tälern dazwischen. Ein „Ridged Noise“ (1 − |Noise|) erzeugt die Grate. Eine großräumige Maske legt fest, wo Gebirge liegen. Der Höhenbereich des Terrains (bisher MIN_HEIGHT −16 bis MAX_HEIGHT 32) wird dafür deutlich nach oben erweitert. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "cliffs",
+    title: "Klippen",
+    description: "An ausgewählten Stellen fällt das Terrain senkrecht über mehrere Blöcke ab, statt sanft abzufallen. Eine eigene Noise-Maske legt fest, wo Klippen entstehen, dort wird der Höhenverlauf zu Stufen mit steilen Kanten umgeformt. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "erosion",
+    title: "Erosion",
+    description: "Das Terrain sieht ausgewaschen aus: mit Rinnen an Hängen, abgerundeten Graten und Ablagerungen in Tälern. Echte Erosionssimulationen wirken über große Flächen, ein Wassertropfen läuft über viele Chunks. Das verträgt sich nicht von selbst mit der Generierung pro Chunk, die nicht von der Reihenfolge abhängen darf. Welches Verfahren eingesetzt wird (z. B. ein Noise, das Erosion nur nachbildet, oder eine Simulation auf festen, gecachten Regionen), entscheidet, wer das Feature übernimmt. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "terrain-details",
+    title: "Geländedetails",
+    description: "Die Oberfläche bekommt Details, die sich aus Neigung und Höhe ergeben:\n- Geröllhalden an steilen Berghängen\n- Freiliegender Fels (Stein statt Gras) an sehr steilen Stellen\n- Vereinzelte Felsbrocken auf der Oberfläche\n- Strände aus Sand oder Kies an Ufern von Meer und Seen\nDie Neigung wird aus den Höhenunterschieden benachbarter Säulen bestimmt, der Heightmap-Cache hilft dabei, ist aber keine Voraussetzung. Neue Blocktypen wie Geröll, Kies und Sand kommen mit Texturen dazu. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation", "world", "rendering"],
+    directions: ["detailed"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "snow-line",
+    title: "Schneegrenze",
+    description: "Oberhalb einer Höhe ist die Oberfläche mit Schnee bedeckt statt mit Gras. Die Grenze schwankt per Noise um eine Grundhöhe, verläuft also nicht als gerade Linie. Sobald Biome umgesetzt sind, hängt die Grundhöhe vom Biom ab, z. B. in der Wüste höher und im Tannenwald tiefer. Neu ist der Blocktyp Schnee mit Textur. Umgesetzt als eigene Stage in der GenerationPipeline.",
+    modules: ["generation", "world", "rendering"],
+    directions: ["realistic", "detailed"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "tree-line",
+    title: "Baumgrenze",
+    description: "Oberhalb einer Höhe wachsen keine Bäume mehr. Unterhalb davon nimmt die Baumdichte zur Grenze hin allmählich ab, statt abrupt aufzuhören.",
+    modules: ["generation"],
+    directions: ["realistic", "detailed"],
+    type: "feature",
+    size: "S",
+    dependencies: ["trees"]
+  },
+  {
+    id: "day-night-cycle",
+    title: "Tag-Nacht-Zyklus",
+    description: "Die Sonne wandert in einem einstellbaren Zyklus über den Himmel, ihr gegenüber zieht der Mond. Sonnenrichtung, Sonnenfarbe und Umgebungslicht werden pro Frame aus der Tageszeit berechnet und als Uniform an den Chunk-Shader übergeben. Bisher sind SUN_DIR, SUN_COLOR und die Umgebungsfarben Konstanten im Fragment-Shader. Nachts beleuchtet schwaches, kühles Mondlicht aus Richtung des Mondes die Welt, damit sie nicht komplett schwarz ist.",
+    modules: ["rendering", "game"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "shadows",
+    title: "Schatten",
+    description: "Blöcke werfen Schatten im Sonnenlicht (Shadow Mapping). Ein zusätzlicher Render-Durchgang zeichnet die Szene aus Sicht der Sonne in eine Tiefentextur, und der Chunk-Shader prüft damit, ob ein Fragment im Schatten liegt. Die Kanten werden weichgezeichnet, z. B. mit PCF. Mit Tag-Nacht-Zyklus folgt die Schattenrichtung der Sonne. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "fog",
+    title: "Nebel",
+    description: "Mit zunehmender Entfernung zur Kamera gehen Blöcke in die Himmelsfarbe über. Der Nebel beginnt kurz vor der Render Distance, sodass nachgeladene Chunks am Rand nicht sichtbar aufploppen.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "sky",
+    title: "Himmel",
+    description: "Statt einer einfarbigen Hintergrundfarbe zeigt der Himmel einen Farbverlauf vom Horizont zum Zenit und eine Sonnenscheibe. Er wird als eigener Durchgang hinter allen Chunks gezeichnet. Mit Tag-Nacht-Zyklus ändern sich die Farben über den Tag.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "clouds",
+    title: "Wolken",
+    description: "Eine flache Wolkenschicht im Blockstil liegt in fester Höhe: eine Ebene aus kantigen Wolkenfeldern, deren Form aus Noise bestimmt wird. Die Wolken ziehen langsam über den Himmel. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "grass",
+    title: "Gras",
+    description: "Auf Grasblöcken wachsen Grasbüschel als Dekoration. Sie bestehen aus zwei gekreuzten Quads mit Textur, durchsichtige Pixel verwirft der Shader per Alpha-Test. Der Mesher erzeugt dafür zusätzlich zu den Würfelflächen diese Geometrie. Grasbüschel haben keine Kollision. Wo Gras wächst, ergibt sich aus Seed und Position.",
+    modules: ["generation", "meshing", "rendering"],
+    directions: ["detailed", "graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "wind",
+    title: "Wind: Gras und Laub",
+    description: "Grasbüschel und Laubblöcke bewegen sich im Wind. Der Vertex-Shader verschiebt ihre Vertices abhängig von der Zeit, z. B. per Noise über Weltposition und Zeit. Beim Gras bewegen sich nur die oberen Vertices. Windrichtung und Windstärke gelten global und ändern sich langsam. Die Bewegung ist rein visuell, Kollision und Raycast sind nicht betroffen. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: ["grass", "trees"]
+  },
+  {
+    id: "water-waves",
+    title: "Wasser: Wellenbewegung",
+    description: "Die Wasseroberfläche bewegt sich in Wellen. Dafür bekommt Wasser ein eigenes Mesh pro Chunk und einen eigenen Shader. Greedy Meshing fasst Wasserflächen zu großen Quads zusammen, deshalb entstehen die Wellen hauptsächlich über animierte Normalen im Fragment-Shader. Eine leichte Höhenbewegung der Oberfläche im Vertex-Shader ist optional. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
+    modules: ["meshing", "rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "L",
+    dependencies: ["water-level"]
+  },
+  {
+    id: "material-lighting",
+    title: "Material-Beleuchtung und Reflexion",
+    description: "Jeder Blocktyp bekommt Materialwerte für Glanzstärke und Glanzbreite. Der Chunk-Shader ergänzt das bisherige Licht (diffus plus Umgebungslicht) um Glanzlichter nach Blinn-Phong, die vom Einfallswinkel des Lichts und vom Blickwinkel abhängen. Wasser reflektiert bei flachem Blickwinkel stärker (Fresnel). Die Materialwerte stehen wie die Texturzuordnung in einer Tabelle pro Blocktyp.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "earth-curvature",
+    title: "Erdkrümmung",
+    description: "Entferntes Terrain fällt sichtbar zum Horizont hin ab, als wäre die Welt gekrümmt. Der Vertex-Shader senkt dafür jeden Vertex abhängig von seiner horizontalen Entfernung zur Kamera ab, z. B. um d²/(2R). Die Krümmung ist rein visuell. Kollision und Raycast rechnen weiter mit der flachen Welt. Die Bounding Boxes fürs Frustum Culling müssen die Absenkung berücksichtigen, sonst werden sichtbare Chunks am unteren Bildrand weggelassen. Der Effekt lässt sich über einen eigenen Schalter in der player.json abschalten, sobald die Konfigurierbarkeit umgesetzt ist.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "volumetric-clouds",
+    title: "Volumetrische Wolken",
+    description: "Statt der flachen Wolkenschicht gibt es weiche, räumliche Wolken. Sie werden per Raymarching durch ein 3D-Noise-Volumen in einem Höhenband gezeichnet, Dichte und Form verändern sich langsam mit der Zeit. Licht von Sonne bzw. Mond färbt die Wolken je nach Dicke unterschiedlich hell. Der Effekt ist teuer, deshalb lässt er sich über einen Schalter in der player.json abschalten. Dann bleibt die flache Wolkenschicht.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "L",
+    dependencies: ["clouds"]
+  },
+  {
+    id: "audio-foundation",
+    title: "Audio-Grundlage",
+    description: "Ein neues Modul audio lädt Sounddateien und spielt sie ab, einmalig oder in Schleife, mit Lautstärke und optional positionsabhängig zur Kamera. Empfohlen ist miniaudio. Die Bibliothek besteht aus einer einzigen Quelldatei, braucht keine externen Abhängigkeiten und steht wahlweise unter Public Domain oder MIT-0. Die Sounddateien liegen unter assets/sounds. Herkunft und Lizenz stehen wie bei den Texturen in einer CREDITS.md.",
+    modules: ["audio"],
+    directions: ["foundation"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "sounds-movement",
+    title: "Sounds: Bewegung",
+    description: "Beim Laufen spielen Schrittgeräusche passend zum Blocktyp unter dem Spieler, z. B. Gras, Stein oder Sand. Springen und Landen haben eigene Sounds.",
+    modules: ["audio", "game"],
+    directions: ["editing"],
+    type: "feature",
+    size: "S",
+    dependencies: ["audio-foundation", "physics-movement"]
+  },
+  {
+    id: "sounds-block-breaking",
+    title: "Sounds: Blöcke abbauen",
+    description: "Beim Abbauen eines Blocks spielt ein Sound passend zum Blocktyp.",
+    modules: ["audio", "game"],
+    directions: ["editing"],
+    type: "feature",
+    size: "S",
+    dependencies: ["audio-foundation", "block-breaking"]
+  },
+  {
+    id: "sounds-ambient",
+    title: "Sounds: Umgebung",
+    description: "Je nach Umgebung des Spielers laufen Hintergrundgeräusche in Schleife, z. B. Wind in der Höhe, Wasser in der Nähe von Wasserblöcken oder Vögel in Wäldern. Beim Wechsel der Umgebung blenden sie weich über.",
+    modules: ["audio", "game"],
+    directions: ["detailed"],
+    type: "feature",
+    size: "M",
+    dependencies: ["audio-foundation"]
+  },
+  {
+    id: "block-registry",
+    title: "Blocktyp-Registry",
+    description: "Alle Blocktypen stehen in einer zentralen Tabelle mit ihren Eigenschaften: Textur je Seite (oben, Seite, unten), solide ja/nein, durchsichtig ja/nein. Später kommen Materialwerte und erlaubte Übergänge dazu. Mesher, Kollision und Shader lesen daraus. Die feste LAYERS-Tabelle im Chunk-Shader fällt weg, der Shader bekommt die Zuordnung z. B. als Uniform-Buffer.",
+    modules: ["world", "rendering"],
+    directions: ["foundation"],
+    type: "refactor",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "world-block-lookup",
+    title: "Blockabfrage über Weltkoordinaten",
+    description: "Der ChunkStreamer bietet eine Blockabfrage getBlock(worldX, worldY, worldZ) über Chunkgrenzen hinweg, nur lesend und ohne Chunks zu kopieren. world bleibt eine reine Datenschicht mit Structs. Nicht geladene Chunks werden als solche gemeldet.",
+    modules: ["game"],
+    directions: ["foundation"],
+    type: "refactor",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "project-documentation",
+    title: "Projektdokumentation",
+    description: "Gemeinsame Dokumentation mit ca. 20 Seiten: Architektur und Module, Generierung, Meshing und Rendering, Optimierungen mit Messwerten, Multiplayer, Vorgehen im Team. Jedes Teammitglied schreibt die Kapitel zu seinen Features.",
+    modules: ["docs"],
+    directions: ["mandatory"],
+    type: "docs",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "final-presentation",
+    title: "Abschlussvortrag",
+    description: "Vortrag von mindestens 15 Minuten mit Folien: Ziel, Architektur, wichtigste Verfahren, Ergebnisse der Optimierungen, Ausblick. Die Demo ist eingebunden.",
+    modules: ["docs"],
+    directions: ["mandatory"],
+    type: "docs",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "demo",
+    title: "Demo",
+    description: "Eine reproduzierbare Demo: fester Seed, feste Startposition und ein vorbereiteter Ablauf durch die Welt, der die wichtigsten Features zeigt. Die Optimierungen werden mit eingeblendeten Metriken im Vorher-nachher-Vergleich gezeigt.",
+    modules: ["app", "docs"],
+    directions: ["mandatory"],
+    type: "docs",
+    size: "M",
+    dependencies: ["metrics-basic"]
+  },
+  {
+    id: "readme",
+    title: "README",
+    description: "Die GitLab-Vorlage wird durch eine echte README ersetzt: Projektbeschreibung, Voraussetzungen, Build unter Windows und Linux (CMake-Presets), Steuerung und Hotkeys, Konfiguration, Tests.",
+    modules: ["docs"],
+    directions: ["mandatory"],
+    type: "docs",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "crosshair",
+    title: "Fadenkreuz",
+    description: "In der Bildmitte liegt ein kleines Fadenkreuz, das sich vom Hintergrund abhebt, z. B. durch invertierte Farbe. Es zeigt die Richtung des Raycasts beim Abbauen.",
+    modules: ["rendering"],
+    directions: ["editing"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "multiplayer-config",
+    title: "Multiplayer per Config",
+    description: "Die player.json enthält Modus (Singleplayer, Host oder Client), IP und Port des Hosts sowie den Spielernamen. Beim Start verbindet sich das Spiel entsprechend. Schlägt die Verbindung fehl, erscheint eine verständliche Meldung und das Spiel startet im Singleplayer.",
+    modules: ["app", "network"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "S",
+    dependencies: ["configuration", "network-foundation"]
+  },
+  {
+    id: "player-names",
+    title: "Spielernamen",
+    description: "Über jedem Spielermodell steht der Name aus der player.json des jeweiligen Spielers, immer zur Kamera gedreht. Der Name wird beim Beitritt übertragen. Dafür braucht es Textdarstellung im 3D-Raum, die sich die Umsetzung mit dem Metrik-Overlay teilen kann.",
+    modules: ["network", "rendering"],
+    directions: ["multiplayer"],
+    type: "feature",
+    size: "M",
+    dependencies: ["player-model", "multiplayer-config"]
+  },
+  {
+    id: "transparent-water",
+    title: "Halbtransparentes Wasser",
+    description: "Wasser wird halbtransparent dargestellt. Es bekommt ein eigenes Mesh pro Chunk und einen eigenen Render-Durchgang mit Blending, nach allen undurchsichtigen Chunks und ohne Schreiben in den Tiefenpuffer. Wasserchunks werden von hinten nach vorne gezeichnet.",
+    modules: ["meshing", "rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "L",
+    dependencies: ["water-level"]
+  },
+  {
+    id: "underwater-effect",
+    title: "Unterwasser-Effekt",
+    description: "Ist die Kamera unter Wasser, wird das Bild bläulich eingefärbt und die Sichtweite durch dichteren Nebel verkürzt.",
+    modules: ["rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "S",
+    dependencies: ["water-level", "fog"]
+  },
+  {
+    id: "ambient-occlusion",
+    title: "Ambient Occlusion pro Vertex",
+    description: "Ecken und Kanten zwischen Blöcken werden abgedunkelt. Der Mesher berechnet pro Vertex aus den drei angrenzenden Blöcken einen Verdeckungswert, der Shader dunkelt damit ab. Mit Greedy Meshing dürfen nur Flächen mit gleichen AO-Werten zusammengefasst werden.",
+    modules: ["meshing", "rendering"],
+    directions: ["graphics", "detailed"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "level-of-detail",
+    title: "Level of Detail",
+    description: "Ferne Chunks werden mit vereinfachten Meshes gezeichnet, z. B. aus zusammengefassten 2×2×2-Blöcken. Mit der Entfernung steigt die Detailstufe. Beim Wechsel der Stufe entstehen keine sichtbaren Lücken an Chunkgrenzen.",
+    modules: ["meshing", "rendering", "game"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "L",
+    dependencies: []
+  },
+  {
+    id: "msaa",
+    title: "Anti-Aliasing (MSAA)",
+    description: "Kanten werden per Multisampling geglättet. Die Stufe (aus, 2×, 4×) ist über die player.json einstellbar.",
+    modules: ["app", "rendering"],
+    directions: ["graphics"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "logging",
+    title: "Logging",
+    description: "Ein Modul core bietet Logging mit Stufen (Debug, Info, Warnung, Fehler), Ausgabe auf der Konsole und optional in eine Datei. OpenGL-Debug-Callback, Netzwerk und Config-Fehler nutzen es statt std::cout.",
+    modules: ["core"],
+    directions: ["foundation"],
+    type: "infra",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "remove-prototype-leftovers",
+    title: "Prototyp-Reste entfernen",
+    description: "Das Beispielhaus (GameLogic, Mesher::getExampleHouseVertices, mesher_example_house.cpp) und auskommentierter Code, z. B. in player.h, werden entfernt. Coordinates und ChunkCoordinates werden einheitlich gestaltet.",
+    modules: ["game", "meshing", "world"],
+    directions: ["foundation"],
+    type: "refactor",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "generation-tests",
+    title: "Tests für die Generierungs-Pipeline",
+    description: "Unit-Tests für HeightStage und GenerationPipeline: Blocktypen über und unter der Oberfläche, Grenzen des Höhenbereichs, gleicher Chunk bei gleicher Koordinate.",
+    modules: ["tests", "generation"],
+    directions: ["foundation"],
+    type: "infra",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "biome-transitions",
+    title: "Biomübergänge",
+    description: "An Biomgrenzen gehen Farben und Texturen fließend ineinander über statt an einer harten Kante. Pro Blocksäule werden Biom-Gewichte gespeichert, aus denen der Shader interpoliert. Ein Beispiel ist der Grasfarbton zwischen Savanne und Laubwald.",
+    modules: ["generation", "rendering"],
+    directions: ["realistic", "graphics"],
+    type: "feature",
+    size: "L",
+    dependencies: ["biomes", "block-registry"]
+  },
+  {
+    id: "block-transitions",
+    title: "Blockübergänge",
+    description: "Wo zwei passende Blocktypen aneinandergrenzen, z. B. Gras und Erde oder Stein und Sand, werden die Texturen an der Kante weich überblendet. Welche Paare übergehen dürfen, steht in der Blocktyp-Registry. Der Mesher gibt den Flächen die nötigen Nachbarinfos mit.",
+    modules: ["meshing", "rendering"],
+    directions: ["detailed", "graphics"],
+    type: "feature",
+    size: "L",
+    dependencies: ["block-registry"]
+  },
+  {
+    id: "fbm-2d",
+    title: "FBM 2D",
+    description: "Fractal Brownian Motion summiert mehrere Oktaven Perlin Noise. Jede Oktave hat eine höhere Frequenz (Faktor Lacunarity, z. B. 2) und eine kleinere Amplitude (Faktor Persistence, z. B. 0,5) als die vorige, jede bekommt einen eigenen Versatz. Die Summe wird auf [0, 1] normiert. Oktavenzahl, Lacunarity und Persistence sind einstellbar, später über die game.json. Die Frequenz wird dafür als Parameter an Perlin Noise übergeben, statt das statische m_frequency pro Oktave umzuschreiben. Das wäre nicht threadsicher. Frequenzen und Amplituden entstehen durch Multiplikation, nicht mit std::pow, damit die Determinismus-Regeln eingehalten sind. Bisher gibt Fbm::getValueAtCoordinates2D konstant 1.0f zurück. HeightStage bleibt vorerst bei Perlin Noise, FBM wird erst mit den Generierungs-Features genutzt.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "perlin-noise-3d",
+    title: "Perlin Noise 3D",
+    description: "Zusätzlich zur 2D-Variante gibt es getValueAtCoordinates3D. Gradienten an den 8 Ecken einer Gitterzelle werden trilinear interpoliert, mit derselben Smootherstep-Funktion wie in 2D. Der Hash wird auf drei Koordinaten erweitert, nur mit Ganzzahlarithmetik wie hashPcg2D. Die Gradienten sind 3D-Vektoren, z. B. die 12 Kantenvektoren aus Ken Perlins „Improved Noise“. Es gelten dieselben Determinismus-Regeln, und die Tests sind analog zu den 2D-Tests: Wertebereich, Vorzeichen-Kombinationen, gleiche Koordinate ergibt gleichen Wert.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "fbm-3d",
+    title: "FBM 3D",
+    description: "FBM über Perlin Noise 3D, mit denselben Parametern wie FBM 2D. Die Logik für die Oktaven wird mit FBM 2D geteilt und nicht dupliziert. Das Feature ist die Grundlage für Höhlen und andere 3D-Strukturen wie Überhänge. 3D-Noise wird pro Block ausgewertet, also 4096-mal pro Chunk und Oktave statt 256-mal wie in 2D.",
+    modules: ["generation"],
+    directions: ["realistic"],
+    type: "feature",
+    size: "S",
+    dependencies: ["fbm-2d", "perlin-noise-3d"]
+  }
+];
+
+// ===== Configuration =====
+const MODULES = ["world", "generation", "meshing", "rendering", "game", "app", "tests", "ci", "docs"];
+const TYPES = ["feature", "optimierung", "refactor", "infra", "debug", "docs"];
+const SIZES = ["S", "M", "L"];
+const SIZE_NAMES = { S: "klein", M: "mittel", L: "groß" };
+const SIZE_POINTS = { S: 1, M: 2, L: 3 };
+
+// Directions (Vertiefungen) are placed on a hexagon, foundation and mandatory sit in the centre.
+const DIRECTIONS = [
+  { id: "realistic", label: "Realistische Welt", angle: -120 },
+  { id: "detailed", label: "Detaillierte Welt", angle: -60 },
+  { id: "graphics", label: "Grafik-Verschönerung", angle: 0 },
+  { id: "multiplayer", label: "Multiplayer", angle: 60 },
+  { id: "editing", label: "Editierbarkeit & Physics", angle: 120 },
+  { id: "performance", label: "High Performance", angle: 180 },
+];
+const BASE_AREAS = [
+  { id: "foundation", label: "Fundament" },
+  { id: "mandatory", label: "Pflicht" },
+];
+const AREAS = [...DIRECTIONS, ...BASE_AREAS];
+const AREA_BY_ID = new Map(AREAS.map((a) => [a.id, a]));
+const areaColor = (id) => `var(--dir-${id})`;
+const areaLabel = (id) => AREA_BY_ID.get(id)?.label ?? id;
+
+// ===== State =====
+const state = { query: "", modules: new Set(), types: new Set(), sizes: new Set(), directions: new Set() };
+const byId = new Map(FEATURES.map((f) => [f.id, f]));
+
+// ===== Status & assignees =====
+const STATUSES = [
+  { id: "open", label: "offen" },
+  { id: "in-progress", label: "in Bearbeitung" },
+  { id: "done", label: "abgeschlossen" },
+];
+const TEAM = ["Manuel", "Ben", "Aljoscha", "Alex", "Samuel"];
+
+// Loaded from the server below, persisted in data/progress.json
+const PROGRESS = {};
+
+function progressOf(id) {
+  const p = PROGRESS[id] ?? {};
+  return { status: p.status ?? "open", assignees: p.assignees ?? [] };
+}
+
+function setProgress(id, change) {
+  const next = { ...progressOf(id), ...change };
+  if (next.status === "open" && next.assignees.length === 0) delete PROGRESS[id];
+  else PROGRESS[id] = next;
+  save(id);
+}
+
+validateFeatures();
+
+function validateFeatures() {
+  const seen = new Set();
+  for (const f of FEATURES) {
+    if (seen.has(f.id)) console.warn(`Feature-Pool: doppelte id "${f.id}"`);
+    seen.add(f.id);
+    if (!SIZES.includes(f.size)) console.warn(`Feature-Pool: "${f.id}" hat ungültige Größe "${f.size}"`);
+    if (!f.directions?.length) console.warn(`Feature-Pool: "${f.id}" ist keiner Vertiefung zugeordnet`);
+    for (const d of f.directions ?? []) {
+      if (!AREA_BY_ID.has(d)) console.warn(`Feature-Pool: "${f.id}" hat unbekannte Vertiefung "${d}"`);
+    }
+    for (const dep of f.dependencies ?? []) {
+      if (!byId.has(dep)) console.warn(`Feature-Pool: "${f.id}" hängt von unbekannter id "${dep}" ab`);
+    }
+  }
+}
+
+// Known values first, then any additional values that appear in the data.
+function collectValues(known, pick) {
+  const extra = new Set();
+  for (const f of FEATURES) for (const v of pick(f)) if (!known.includes(v)) extra.add(v);
+  return [...known, ...[...extra].sort()];
+}
+
+function countMatching(key, value) {
+  return FEATURES.filter((f) => matches(f, { [key]: new Set([value]) })).length;
+}
+
+function buildChips(containerId, values, key, labelFor = (v) => v) {
+  const container = document.getElementById(containerId);
+  container.replaceChildren();
+  for (const value of values) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.dataset.value = value;
+    chip.setAttribute("aria-pressed", "false");
+    chip.append(labelFor(value));
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = countMatching(key, value);
+    chip.append(n);
+    chip.addEventListener("click", () => {
+      const set = state[key];
+      set.has(value) ? set.delete(value) : set.add(value);
+      chip.setAttribute("aria-pressed", String(set.has(value)));
+      render();
+    });
+    container.append(chip);
+  }
+}
+
+// OR within a filter group, AND across groups.
+function matches(f, override = {}) {
+  const s = { ...state, ...override };
+  const q = (override.query ?? state.query).trim().toLowerCase();
+  if (q) {
+    const haystack = [f.title, f.description, ...f.modules, f.type, f.size, ...f.directions.map(areaLabel)]
+      .join(" ")
+      .toLowerCase();
+    if (!q.split(/\s+/).every((word) => haystack.includes(word))) return false;
+  }
+  if (s.modules.size && !f.modules.some((m) => s.modules.has(m))) return false;
+  if (s.types.size && !s.types.has(f.type)) return false;
+  if (s.sizes.size && !s.sizes.has(f.size)) return false;
+  if (s.directions.size && !f.directions.some((d) => s.directions.has(d))) return false;
+  return true;
+}
+
+function isFiltered() {
+  return (
+    state.query.trim() !== "" ||
+    state.modules.size > 0 ||
+    state.types.size > 0 ||
+    state.sizes.size > 0 ||
+    state.directions.size > 0
+  );
+}
+
+function renderAreaTag(id) {
+  const t = document.createElement("span");
+  t.className = "tag-dir";
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  dot.style.setProperty("--c", areaColor(id));
+  t.append(dot, areaLabel(id));
+  return t;
+}
+
+function renderSize(size) {
+  const wrap = document.createElement("div");
+  wrap.className = "size";
+  wrap.setAttribute("aria-label", `Größe ${size} (${SIZE_NAMES[size] ?? "unbekannt"})`);
+  const blocks = document.createElement("span");
+  blocks.className = "blocks";
+  blocks.setAttribute("aria-hidden", "true");
+  const level = SIZES.indexOf(size) + 1;
+  for (let i = 1; i <= 3; i++) {
+    const b = document.createElement("span");
+    if (i <= level) b.className = "on";
+    blocks.append(b);
+  }
+  const label = document.createElement("span");
+  label.textContent = size;
+  label.setAttribute("aria-hidden", "true");
+  wrap.append(blocks, label);
+  return wrap;
+}
+
+function renderDescription(text) {
+  const box = document.createElement("div");
+  box.className = "feature-desc";
+  let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("- ")) {
+      if (!list) {
+        list = document.createElement("ul");
+        box.append(list);
+      }
+      const li = document.createElement("li");
+      li.textContent = line.slice(2);
+      list.append(li);
+    } else {
+      list = null;
+      const p = document.createElement("p");
+      p.textContent = line;
+      box.append(p);
+    }
+  }
+  return box;
+}
+
+function renderProgress(f, li) {
+  const box = document.createElement("div");
+  box.className = "progress";
+  const current = progressOf(f.id);
+  li.classList.toggle("is-done", current.status === "done");
+
+  const statusField = document.createElement("label");
+  statusField.className = "progress-field";
+  const statusLabel = document.createElement("span");
+  statusLabel.className = "progress-label";
+  statusLabel.textContent = "Status";
+  const select = document.createElement("select");
+  select.className = "status-select";
+  for (const s of STATUSES) {
+    const o = document.createElement("option");
+    o.value = s.id;
+    o.textContent = s.label;
+    select.append(o);
+  }
+  select.value = current.status;
+  select.dataset.status = current.status;
+  select.addEventListener("change", () => {
+    select.dataset.status = select.value;
+    li.classList.toggle("is-done", select.value === "done");
+    setProgress(f.id, { status: select.value });
+  });
+  statusField.append(statusLabel, select);
+
+  const people = document.createElement("div");
+  people.className = "progress-field";
+  people.setAttribute("role", "group");
+  const peopleLabel = document.createElement("span");
+  peopleLabel.className = "progress-label";
+  peopleLabel.id = `assignees-${f.id}`;
+  peopleLabel.textContent = "Zuständig";
+  people.setAttribute("aria-labelledby", peopleLabel.id);
+  people.append(peopleLabel);
+  for (const name of TEAM) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "person";
+    btn.textContent = name;
+    btn.setAttribute("aria-pressed", String(current.assignees.includes(name)));
+    btn.addEventListener("click", () => {
+      const now = progressOf(f.id).assignees;
+      const next = now.includes(name) ? now.filter((n) => n !== name) : TEAM.filter((n) => n === name || now.includes(n));
+      btn.setAttribute("aria-pressed", String(next.includes(name)));
+      setProgress(f.id, { assignees: next });
+    });
+    people.append(btn);
+  }
+
+  box.append(statusField, people);
+  return box;
+}
+
+function renderFeature(f) {
+  const li = document.createElement("li");
+  li.className = "feature";
+  li.id = `feature-${f.id}`;
+
+  const title = document.createElement("h2");
+  title.className = "feature-title";
+  title.textContent = f.title;
+
+  const tags = document.createElement("div");
+  tags.className = "tags";
+  for (const m of f.modules) {
+    const t = document.createElement("span");
+    t.className = "tag-module";
+    t.textContent = m;
+    tags.append(t);
+  }
+  const type = document.createElement("span");
+  type.className = "tag-type";
+  type.textContent = f.type;
+  tags.append(type);
+  for (const d of f.directions) tags.append(renderAreaTag(d));
+
+  const desc = renderDescription(f.description);
+
+  li.append(title, renderSize(f.size), tags, desc);
+  li.append(renderProgress(f, li));
+
+  const deps = f.dependencies ?? [];
+  if (deps.length) {
+    const box = document.createElement("div");
+    box.className = "deps";
+    box.append("Benötigt: ");
+    const ul = document.createElement("ul");
+    for (const id of deps) {
+      const item = document.createElement("li");
+      const target = byId.get(id);
+      if (target) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dep";
+        btn.textContent = target.title;
+        btn.addEventListener("click", () => jumpTo(id));
+        item.append(btn);
+      } else {
+        item.className = "dep-missing";
+        item.textContent = `${id} (unbekannt)`;
+      }
+      ul.append(item);
+    }
+    box.append(ul);
+    li.append(box);
+  }
+  return li;
+}
+
+function render() {
+  const list = document.getElementById("list");
+  const empty = document.getElementById("empty");
+  const visible = FEATURES.filter((f) => matches(f));
+
+  list.replaceChildren(...visible.map(renderFeature));
+  document.getElementById("count").textContent =
+    isFiltered() ? `${visible.length} von ${FEATURES.length} Features` : `${FEATURES.length} Features`;
+  document.getElementById("reset").disabled = !isFiltered();
+
+  empty.replaceChildren();
+  empty.hidden = visible.length > 0;
+  if (FEATURES.length === 0) {
+    const p = document.createElement("p");
+    p.textContent = "Noch keine Features im Pool. Abgenommene Features erscheinen hier.";
+    empty.append(p);
+  } else if (visible.length === 0) {
+    const p = document.createElement("p");
+    p.textContent = "Kein Feature passt zu Suche und Filtern.";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "reset";
+    btn.textContent = "Filter zurücksetzen";
+    btn.addEventListener("click", resetFilters);
+    empty.append(p, btn);
+  }
+}
+
+function resetFilters() {
+  state.query = "";
+  state.modules.clear();
+  state.types.clear();
+  state.sizes.clear();
+  state.directions.clear();
+  document.getElementById("search").value = "";
+  document.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", "false"));
+  render();
+}
+
+// Jumping to a dependency clears filters so the target is guaranteed to be visible.
+function jumpTo(id) {
+  if (!FEATURES.some((f) => f.id === id && matches(f))) resetFilters();
+  const el = document.getElementById(`feature-${id}`);
+  if (!el) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
+}
+
+document.getElementById("search").addEventListener("input", (e) => {
+  state.query = e.target.value;
+  render();
+});
+document.getElementById("reset").addEventListener("click", resetFilters);
+
+buildChips("filter-modules", collectValues(MODULES, (f) => f.modules), "modules");
+buildChips("filter-type", collectValues(TYPES, (f) => [f.type]), "types");
+buildChips("filter-size", SIZES, "sizes", (s) => `${SIZE_NAMES[s]} (${s})`);
+buildChips(
+  "filter-directions",
+  AREAS.map((a) => a.id),
+  "directions",
+  (id) => {
+    const frag = document.createDocumentFragment();
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.style.setProperty("--c", areaColor(id));
+    dot.style.marginRight = "6px";
+    frag.append(dot, areaLabel(id));
+    return frag;
+  }
+);
+render();
+
+// ===== Server sync =====
+function save(id) {
+  fetch(`/api/progress/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(PROGRESS[id] ?? null),
+  }).then((r) => {
+    if (!r.ok) throw new Error(r.status);
+  }).catch(() => alert("Speichern fehlgeschlagen, bitte Seite neu laden."));
+}
+
+fetch("/api/progress")
+  .then((r) => r.json())
+  .then((data) => {
+    Object.assign(PROGRESS, data);
+    render();
+  });
+
+// ===== Tabs =====
+const tabs = [document.getElementById("tab-list"), document.getElementById("tab-graph")];
+
+function showTab(which) {
+  const graphActive = which === "graph";
+  tabs[0].setAttribute("aria-selected", String(!graphActive));
+  tabs[1].setAttribute("aria-selected", String(graphActive));
+  tabs[0].tabIndex = graphActive ? -1 : 0;
+  tabs[1].tabIndex = graphActive ? 0 : -1;
+  document.getElementById("view-list").hidden = graphActive;
+  document.getElementById("view-graph").hidden = !graphActive;
+  document.querySelector(".page").classList.toggle("wide", graphActive);
+  if (graphActive) ensureGraph();
+}
+
+tabs[0].addEventListener("click", () => showTab("list"));
+tabs[1].addEventListener("click", () => showTab("graph"));
+for (const tab of tabs) {
+  tab.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const next = tab === tabs[0] ? tabs[1] : tabs[0];
+    next.focus();
+    next.click();
+  });
+}
+
+// ===== Graph =====
+const SVG_NS = "http://www.w3.org/2000/svg";
+const G = { width: 1300, height: 940, cx: 650, cy: 470, radius: 360 };
+const NODE_RADIUS = { S: 8, M: 11, L: 14 };
+const graph = {
+  built: false,
+  selectedAreas: new Set(),
+  selectedFeature: null,
+  nodes: new Map(),
+  hubs: new Map(),
+  members: [],
+  deps: [],
+};
+
+function svgEl(name, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, name);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+function areaPosition(id) {
+  const dir = DIRECTIONS.find((d) => d.id === id);
+  if (dir) {
+    const a = (dir.angle * Math.PI) / 180;
+    return { x: G.cx + G.radius * Math.cos(a), y: G.cy + G.radius * Math.sin(a) };
+  }
+  if (id === "foundation") return { x: G.cx - 50, y: G.cy - 30 };
+  return { x: G.cx + 115, y: G.cy + 100 };
+}
+
+// Deterministic layout: features with the same set of directions form a sunflower cluster
+// at the centroid of their hubs; afterwards overlaps are pushed apart.
+function layoutNodes() {
+  const groups = new Map();
+  for (const f of FEATURES) {
+    const key = [...f.directions].sort().join("+");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  }
+
+  const nodes = [];
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (const members of groups.values()) {
+    const dirs = members[0].directions;
+    const points = dirs.map(areaPosition);
+    const base = {
+      x: points.reduce((s, p) => s + p.x, 0) / points.length,
+      y: points.reduce((s, p) => s + p.y, 0) / points.length,
+    };
+    const single = dirs.length === 1;
+    const offset = single ? (BASE_AREAS.some((a) => a.id === dirs[0]) ? 5 : 2.2) : 0.6;
+    members.forEach((f, i) => {
+      const r = 29 * Math.sqrt(i + offset);
+      const a = i * goldenAngle;
+      const x = base.x + r * Math.cos(a);
+      const y = base.y + r * Math.sin(a);
+      nodes.push({ f, x, y, tx: x, ty: y, bx: base.x, r: NODE_RADIUS[f.size] ?? 9 });
+    });
+  }
+
+  const obstacles = AREAS.map((a) => ({ ...areaPosition(a.id), r: BASE_AREAS.includes(a) ? 42 : 24 }));
+  const gap = 5;
+  for (let iter = 0; iter < 400; iter++) {
+    for (const n of nodes) {
+      n.x += (n.tx - n.x) * 0.01;
+      n.y += (n.ty - n.y) * 0.01;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        const min = a.r + b.r + gap;
+        if (d >= min) continue;
+        if (d < 0.001) {
+          dx = 1;
+          dy = 0;
+          d = 1;
+        }
+        const push = (min - d) / 2;
+        a.x -= (dx / d) * push;
+        a.y -= (dy / d) * push;
+        b.x += (dx / d) * push;
+        b.y += (dy / d) * push;
+      }
+      const n = nodes[i];
+      for (const o of obstacles) {
+        const dx = n.x - o.x;
+        const dy = n.y - o.y;
+        const d = Math.hypot(dx, dy) || 0.001;
+        const min = n.r + o.r + gap;
+        if (d < min) {
+          n.x = o.x + (dx / d) * min;
+          n.y = o.y + (dy / d) * min;
+        }
+      }
+    }
+  }
+  for (const n of nodes) {
+    n.x = Math.min(G.width - 20, Math.max(20, n.x));
+    n.y = Math.min(G.height - 20, Math.max(20, n.y));
+  }
+  return nodes;
+}
+
+// A node assigned to several directions is drawn as a pie with one equal slice per direction.
+function nodeShape(dirs, r) {
+  if (dirs.length === 1) {
+    const c = svgEl("circle", { r, class: "shape" });
+    c.style.fill = areaColor(dirs[0]);
+    return [c];
+  }
+  const step = (Math.PI * 2) / dirs.length;
+  return dirs.map((d, i) => {
+    const a0 = -Math.PI / 2 + i * step;
+    const a1 = a0 + step;
+    const large = step > Math.PI ? 1 : 0;
+    const p = svgEl("path", {
+      class: "shape",
+      d: `M0 0 L${r * Math.cos(a0)} ${r * Math.sin(a0)} A${r} ${r} 0 ${large} 1 ${r * Math.cos(a1)} ${r * Math.sin(a1)} Z`,
+    });
+    p.style.fill = areaColor(d);
+    return p;
+  });
+}
+
+function hubLabelPlacement(id, pos, extent = 100) {
+  const dir = DIRECTIONS.find((d) => d.id === id);
+  if (!dir) return { x: pos.x, y: pos.y + 5, anchor: "middle" };
+  const below = Math.sin((dir.angle * Math.PI) / 180) > 0.3;
+  return { x: pos.x, y: below ? pos.y + extent + 30 : pos.y - extent - 16, anchor: "middle" };
+}
+
+function activateOnKey(el, handler) {
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handler();
+    }
+  });
+}
+
+function ensureGraph() {
+  if (graph.built) return;
+  graph.built = true;
+  const svg = document.getElementById("graph");
+  svg.setAttribute("viewBox", `0 0 ${G.width} ${G.height}`);
+
+  const defs = svgEl("defs");
+  const marker = svgEl("marker", {
+    id: "arrow",
+    viewBox: "0 0 10 10",
+    refX: "9",
+    refY: "5",
+    markerWidth: "7",
+    markerHeight: "7",
+    orient: "auto-start-reverse",
+  });
+  const arrowPath = svgEl("path", { d: "M0 0 L10 5 L0 10 Z" });
+  arrowPath.style.fill = "var(--mute)";
+  marker.append(arrowPath);
+  defs.append(marker);
+  svg.append(defs);
+
+  const layerMembers = svgEl("g");
+  const layerDeps = svgEl("g");
+  const layerHubs = svgEl("g");
+  const layerNodes = svgEl("g");
+  svg.append(layerMembers, layerDeps, layerHubs, layerNodes);
+
+  const nodes = layoutNodes();
+  const pos = new Map(nodes.map((n) => [n.f.id, n]));
+  const labelDistance = new Map();
+  for (const d of DIRECTIONS) {
+    const hub = areaPosition(d.id);
+    const below = Math.sin((d.angle * Math.PI) / 180) > 0.3;
+    let extent = 30;
+    for (const n of nodes) {
+      if (n.f.directions.length === 1 && n.f.directions[0] === d.id) {
+        extent = Math.max(extent, (below ? n.y - hub.y : hub.y - n.y) + n.r);
+      }
+    }
+    labelDistance.set(d.id, extent);
+  }
+
+  // Membership lines from each feature to every direction it belongs to
+  for (const n of nodes) {
+    for (const d of n.f.directions) {
+      const p = areaPosition(d);
+      const line = svgEl("line", { x1: n.x, y1: n.y, x2: p.x, y2: p.y, class: "g-member" });
+      line.style.stroke = areaColor(d);
+      layerMembers.append(line);
+      graph.members.push({ el: line, feature: n.f.id, area: d });
+    }
+  }
+
+  // Dependency arrows point from a feature to its prerequisite
+  for (const n of nodes) {
+    for (const depId of n.f.dependencies) {
+      const t = pos.get(depId);
+      if (!t) continue;
+      const dx = t.x - n.x;
+      const dy = t.y - n.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const line = svgEl("line", {
+        x1: n.x + (dx / d) * (n.r + 2),
+        y1: n.y + (dy / d) * (n.r + 2),
+        x2: t.x - (dx / d) * (t.r + 3),
+        y2: t.y - (dy / d) * (t.r + 3),
+        class: "g-dep",
+        "marker-end": "url(#arrow)",
+      });
+      layerDeps.append(line);
+      graph.deps.push({ el: line, from: n.f.id, to: depId });
+    }
+  }
+
+  // Hubs
+  for (const area of AREAS) {
+    const p = areaPosition(area.id);
+    const g = svgEl("g", { class: "g-hub", tabindex: "0", role: "button", "aria-pressed": "false" });
+    g.setAttribute("aria-label", `Vertiefung ${area.label} auswählen`);
+    const isBase = BASE_AREAS.includes(area);
+    if (isBase) {
+      const w = area.label.length * 10 + 28;
+      const rect = svgEl("rect", { x: p.x - w / 2, y: p.y - 14, width: w, height: 28, rx: 14, class: "hub-dot" });
+      rect.style.fill = areaColor(area.id);
+      const ring = svgEl("rect", { x: p.x - w / 2 - 4, y: p.y - 18, width: w + 8, height: 36, rx: 18, class: "hub-ring" });
+      const text = svgEl("text", { x: p.x, y: p.y + 5, "text-anchor": "middle", class: "g-hub-label" });
+      text.style.fill = "var(--surface)";
+      text.style.stroke = "none";
+      text.textContent = area.label;
+      g.append(ring, rect, text);
+    } else {
+      const ring = svgEl("circle", { cx: p.x, cy: p.y, r: 25, class: "hub-ring" });
+      const dot = svgEl("circle", { cx: p.x, cy: p.y, r: 17, class: "hub-dot" });
+      dot.style.fill = "var(--surface)";
+      dot.style.stroke = areaColor(area.id);
+      const lp = hubLabelPlacement(area.id, p, labelDistance.get(area.id));
+      const text = svgEl("text", { x: lp.x, y: lp.y, "text-anchor": lp.anchor, class: "g-hub-label" });
+      text.textContent = area.label;
+      g.style.setProperty("--c", areaColor(area.id));
+      g.append(ring, dot, text);
+    }
+    const toggle = () => {
+      graph.selectedAreas.has(area.id) ? graph.selectedAreas.delete(area.id) : graph.selectedAreas.add(area.id);
+      updateGraph();
+    };
+    g.addEventListener("click", toggle);
+    activateOnKey(g, toggle);
+    layerHubs.append(g);
+    graph.hubs.set(area.id, g);
+  }
+
+  // Feature nodes
+  for (const n of nodes) {
+    const f = n.f;
+    const g = svgEl("g", { class: "g-node", transform: `translate(${n.x} ${n.y})`, tabindex: "0", role: "button" });
+    g.dataset.x = n.x;
+    g.dataset.y = n.y;
+    g.dataset.r = n.r;
+    g.setAttribute("aria-label", `${f.title}, Größe ${f.size}, ${f.directions.map(areaLabel).join(", ")}`);
+    const title = svgEl("title");
+    title.textContent = `${f.title} (${f.size})`;
+    const ring = svgEl("circle", { r: n.r + 3.5, class: "ring" });
+    const left = n.x < n.bx - 1;
+    const label = svgEl("text", {
+      x: left ? -(n.r + 5) : n.r + 5,
+      y: 4,
+      "text-anchor": left ? "end" : "start",
+      class: "g-label",
+    });
+    label.textContent = f.title;
+    g.append(title, ...nodeShape(f.directions, n.r), ring, label);
+    const select = () => {
+      graph.selectedFeature = graph.selectedFeature === f.id ? null : f.id;
+      updateGraph();
+    };
+    g.addEventListener("click", select);
+    activateOnKey(g, select);
+    layerNodes.append(g);
+    graph.nodes.set(f.id, g);
+  }
+
+  document.getElementById("toggle-deps").addEventListener("change", (e) => {
+    svg.classList.toggle("show-deps", e.target.checked);
+  });
+  document.getElementById("toggle-labels").addEventListener("change", (e) => {
+    svg.classList.toggle("show-labels", e.target.checked);
+    cullLabels();
+  });
+  document.getElementById("graph-clear").addEventListener("click", () => {
+    graph.selectedAreas.clear();
+    graph.selectedFeature = null;
+    updateGraph();
+  });
+
+  updateGraph();
+}
+
+// All transitive prerequisites of the given features
+function prerequisitesOf(ids) {
+  const result = new Set();
+  const stack = [...ids];
+  while (stack.length) {
+    const f = byId.get(stack.pop());
+    for (const dep of f?.dependencies ?? []) {
+      if (!result.has(dep)) {
+        result.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+  return result;
+}
+
+const points = (ids) => [...ids].reduce((s, id) => s + (SIZE_POINTS[byId.get(id)?.size] ?? 0), 0);
+
+function computeHighlight() {
+  let core = new Set();
+  if (graph.selectedAreas.size) {
+    for (const f of FEATURES) if (f.directions.some((d) => graph.selectedAreas.has(d))) core.add(f.id);
+  } else if (graph.selectedFeature) {
+    core = new Set([graph.selectedFeature]);
+  }
+  const pre = new Set([...prerequisitesOf(core)].filter((id) => !core.has(id)));
+  return { core, pre };
+}
+
+function updateGraph() {
+  const svg = document.getElementById("graph");
+  const { core, pre } = computeHighlight();
+  const active = core.size > 0;
+  svg.classList.toggle("has-sel", active);
+  document.getElementById("graph-clear").disabled = !graph.selectedAreas.size && !graph.selectedFeature;
+
+  for (const [id, g] of graph.nodes) {
+    g.classList.toggle("hl", core.has(id));
+    g.classList.toggle("pre", pre.has(id));
+    g.classList.toggle("sel", graph.selectedFeature === id);
+  }
+  for (const [id, g] of graph.hubs) {
+    const on = graph.selectedAreas.has(id);
+    g.classList.toggle("on", on);
+    g.setAttribute("aria-pressed", String(on));
+  }
+  for (const m of graph.members) {
+    const hl = graph.selectedAreas.size
+      ? graph.selectedAreas.has(m.area) && core.has(m.feature)
+      : core.has(m.feature) || pre.has(m.feature);
+    m.el.classList.toggle("hl", hl);
+  }
+  const visible = new Set([...core, ...pre]);
+  for (const d of graph.deps) d.el.classList.toggle("hl", visible.has(d.from) && visible.has(d.to));
+
+  cullLabels();
+  renderPanel(core, pre);
+}
+
+// Hide feature labels that would overlap a label already placed. The selected feature and
+// larger features win; hidden labels still appear on hover and keyboard focus.
+function cullLabels() {
+  const svg = document.getElementById("graph");
+  const pad = 2;
+  const boxes = [...svg.querySelectorAll(".g-hub-label")].map((t) => t.getBBox());
+  const overlaps = (a) =>
+    boxes.some(
+      (b) => a.x < b.x + b.width + pad && b.x < a.x + a.width + pad && a.y < b.y + b.height + pad && b.y < a.y + a.height + pad
+    );
+
+  const candidates = [];
+  for (const [id, g] of graph.nodes) {
+    const label = g.querySelector(".g-label");
+    label.classList.remove("culled");
+    const bb = label.getBBox();
+    if (!bb.width || getComputedStyle(label).display === "none") continue;
+    const x = Number(g.dataset.x);
+    const y = Number(g.dataset.y);
+    candidates.push({
+      label,
+      box: { x: bb.x + x, y: bb.y + y, width: bb.width, height: bb.height },
+      prio: (graph.selectedFeature === id ? 100 : 0) + Number(g.dataset.r),
+    });
+  }
+  // Visible node circles are obstacles for labels as well (dimmed nodes don't count)
+  const dimmed = svg.classList.contains("has-sel");
+  for (const g of graph.nodes.values()) {
+    if (dimmed && !g.classList.contains("hl") && !g.classList.contains("pre") && !g.classList.contains("sel")) continue;
+    const x = Number(g.dataset.x);
+    const y = Number(g.dataset.y);
+    const r = Number(g.dataset.r);
+    boxes.push({ x: x - r, y: y - r, width: 2 * r, height: 2 * r });
+  }
+  candidates.sort((a, b) => b.prio - a.prio);
+  for (const c of candidates) {
+    if (overlaps(c.box)) c.label.classList.add("culled");
+    else boxes.push(c.box);
+  }
+}
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function dotFor(id) {
+  const d = el("span", "dot");
+  d.style.setProperty("--c", areaColor(id));
+  d.title = areaLabel(id);
+  return d;
+}
+
+function statRow(dl, label, count, pts, total = false) {
+  const dt = el("dt", total ? "total" : "", label);
+  const dd1 = el("dd", total ? "total" : "", `${count}`);
+  const dd2 = el("dd", total ? "total" : "", `${pts} P.`);
+  dl.append(dt, dd1, dd2);
+}
+
+function featureLinkList(ids) {
+  const ul = el("ul", "panel-list");
+  const sorted = [...ids].map((id) => byId.get(id)).sort((a, b) => a.title.localeCompare(b.title, "de"));
+  for (const f of sorted) {
+    const li = el("li");
+    const dots = el("span", "dots");
+    for (const d of f.directions) dots.append(dotFor(d));
+    const btn = el("button", "linkish", f.title);
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      graph.selectedFeature = f.id;
+      updateGraph();
+    });
+    li.append(dots, btn, el("span", "hint", f.size));
+    ul.append(li);
+  }
+  return ul;
+}
+
+function renderPanel(core, pre) {
+  const panel = document.getElementById("panel");
+  panel.replaceChildren();
+
+  if (graph.selectedAreas.size) {
+    const sec = el("section");
+    const names = [...graph.selectedAreas].map(areaLabel);
+    sec.append(el("h2", "", names.join(" + ")));
+    const dl = el("dl", "stats");
+    statRow(dl, "Features der Auswahl", core.size, points(core));
+    statRow(dl, "Zusätzliche Voraussetzungen", pre.size, points(pre));
+    statRow(dl, "Gesamt", core.size + pre.size, points(core) + points(pre), true);
+    sec.append(dl);
+    const details = el("details");
+    details.append(el("summary", "", `Features der Auswahl anzeigen (${core.size})`), featureLinkList(core));
+    sec.append(details);
+    if (graph.selectedAreas.size > 1) {
+      const shared = FEATURES.filter((f) => [...graph.selectedAreas].every((a) => f.directions.includes(a)));
+      sec.append(el("p", "hint", `In allen gewählten Vertiefungen gleichzeitig: ${shared.length} Features.`));
+    }
+    if (pre.size) {
+      sec.append(el("h3", "", "Zusätzliche Voraussetzungen"));
+      sec.append(featureLinkList(pre));
+    }
+    panel.append(sec);
+  }
+
+  if (graph.selectedFeature) {
+    const f = byId.get(graph.selectedFeature);
+    const sec = el("section");
+    sec.append(el("h2", "", f.title));
+    const tags = el("div", "detail-tags");
+    for (const d of f.directions) tags.append(renderAreaTag(d));
+    for (const m of f.modules) tags.append(el("span", "tag-module", m));
+    tags.append(el("span", "tag-type", f.type), el("span", "tag-module", `Größe ${f.size}`));
+    sec.append(tags, renderDescription(f.description));
+    if (f.dependencies.length) {
+      sec.append(el("h3", "", "Benötigt"));
+      sec.append(featureLinkList(f.dependencies.filter((id) => byId.has(id))));
+    }
+    const actions = el("div", "panel-actions");
+    const toList = el("button", "linkish", "In der Liste zeigen");
+    toList.type = "button";
+    toList.addEventListener("click", () => {
+      showTab("list");
+      jumpTo(f.id);
+    });
+    actions.append(toList);
+    sec.append(actions);
+    panel.append(sec);
+  }
+
+  if (!graph.selectedAreas.size && !graph.selectedFeature) {
+    const sec = el("section");
+    sec.append(el("h2", "", "Vertiefung wählen"));
+    sec.append(
+      el(
+        "p",
+        "hint",
+        "Klicke eine oder mehrere Vertiefungen an. Hervorgehoben werden ihre Features und alles, was sie voraussetzen. Ein Klick auf ein Feature zeigt seine Details."
+      )
+    );
+    sec.append(renderLegend());
+    panel.append(sec);
+  }
+
+  panel.append(renderOverview());
+}
+
+function legendIcon(draw) {
+  const svg = svgEl("svg", { width: "30", height: "30", viewBox: "-15 -15 30 30", "aria-hidden": "true" });
+  draw(svg);
+  return svg;
+}
+
+function renderLegend() {
+  const ul = el("ul", "legend");
+  const item = (icon, text) => {
+    const li = el("li");
+    li.append(icon, el("span", "", text));
+    ul.append(li);
+  };
+  item(
+    legendIcon((s) => {
+      for (const [x, r] of [
+        [-9, 4],
+        [-1, 5],
+        [9, 6.5],
+      ]) {
+        const c = svgEl("circle", { cx: x, cy: 0, r });
+        c.style.fill = "var(--mute)";
+        s.append(c);
+      }
+    }),
+    "Größe S, M, L (1, 2, 3 Punkte)"
+  );
+  item(
+    legendIcon((s) => s.append(...nodeShape(["realistic", "detailed"], 10))),
+    "Mehreren Vertiefungen zugeordnet"
+  );
+  item(
+    legendIcon((s) => {
+      const c = svgEl("circle", { r: 7 });
+      c.style.fill = "var(--mute)";
+      const ring = svgEl("circle", { r: 10.5, fill: "none", "stroke-dasharray": "3 2", "stroke-width": "2" });
+      ring.style.stroke = "var(--ink)";
+      s.append(c, ring);
+    }),
+    "Voraussetzung außerhalb der Auswahl"
+  );
+  item(
+    legendIcon((s) => {
+      const l = svgEl("line", { x1: -12, y1: 0, x2: 10, y2: 0, "stroke-width": "1.5", "marker-end": "url(#arrow)" });
+      l.style.stroke = "var(--mute)";
+      s.append(l);
+    }),
+    "Abhängigkeit, Pfeil zeigt auf die Voraussetzung"
+  );
+  return ul;
+}
+
+function renderOverview() {
+  const sec = el("section");
+  sec.append(el("h3", "", "Übersicht"));
+  const table = el("table", "overview");
+  const head = el("thead");
+  const hr = el("tr");
+  hr.append(el("th", "", "Bereich"), el("th", "", "Features"), el("th", "", "Punkte"));
+  head.append(hr);
+  const body = el("tbody");
+  for (const a of AREAS) {
+    const ids = FEATURES.filter((f) => f.directions.includes(a.id)).map((f) => f.id);
+    const tr = el("tr");
+    const name = el("span", "name");
+    name.append(dotFor(a.id), a.label);
+    const td = el("td");
+    td.append(name);
+    tr.append(td, el("td", "", `${ids.length}`), el("td", "", `${points(ids)}`));
+    body.append(tr);
+  }
+  table.append(head, body);
+  sec.append(table);
+  sec.append(el("p", "hint", "Features mit mehreren Vertiefungen zählen in jeder davon."));
+  return sec;
+}
+</script>
+</body>
+</html>
