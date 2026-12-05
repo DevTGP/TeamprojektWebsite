@@ -392,6 +392,8 @@ h1 { font-size: 2.1rem; line-height: 1.15; margin: 0; }
       <button id="reset" class="reset" type="button">Filter zurücksetzen</button>
     </div>
     <div class="filters">
+      <span class="filter-label" id="label-status">Status</span>
+      <div class="chips" id="filter-status" role="group" aria-labelledby="label-status"></div>
       <span class="filter-label" id="label-modules">Modul</span>
       <div class="chips" id="filter-modules" role="group" aria-labelledby="label-modules"></div>
       <span class="filter-label" id="label-type">Typ</span>
@@ -1237,7 +1239,7 @@ const areaColor = (id) => `var(--dir-${id})`;
 const areaLabel = (id) => AREA_BY_ID.get(id)?.label ?? id;
 
 // ===== State =====
-const state = { query: "", modules: new Set(), types: new Set(), sizes: new Set(), directions: new Set() };
+const state = { query: "", statuses: new Set(), modules: new Set(), types: new Set(), sizes: new Set(), directions: new Set() };
 const byId = new Map(FEATURES.map((f) => [f.id, f]));
 
 // ===== Status & assignees =====
@@ -1261,6 +1263,7 @@ function setProgress(id, change) {
   if (next.status === "open" && next.assignees.length === 0) delete PROGRESS[id];
   else PROGRESS[id] = next;
   save(id);
+  refreshCounts();
 }
 
 validateFeatures();
@@ -1292,6 +1295,13 @@ function countMatching(key, value) {
   return FEATURES.filter((f) => matches(f, { [key]: new Set([value]) })).length;
 }
 
+// Status counts change at runtime (server load, status edits), so all chip counts are refreshed.
+function refreshCounts() {
+  for (const chip of document.querySelectorAll(".filters .chip")) {
+    chip.querySelector(".n").textContent = countMatching(chip.dataset.key, chip.dataset.value);
+  }
+}
+
 function buildChips(containerId, values, key, labelFor = (v) => v) {
   const container = document.getElementById(containerId);
   container.replaceChildren();
@@ -1299,6 +1309,7 @@ function buildChips(containerId, values, key, labelFor = (v) => v) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "chip";
+    chip.dataset.key = key;
     chip.dataset.value = value;
     chip.setAttribute("aria-pressed", "false");
     chip.append(labelFor(value));
@@ -1326,6 +1337,7 @@ function matches(f, override = {}) {
       .toLowerCase();
     if (!q.split(/\s+/).every((word) => haystack.includes(word))) return false;
   }
+  if (s.statuses.size && !s.statuses.has(progressOf(f.id).status)) return false;
   if (s.modules.size && !f.modules.some((m) => s.modules.has(m))) return false;
   if (s.types.size && !s.types.has(f.type)) return false;
   if (s.sizes.size && !s.sizes.has(f.size)) return false;
@@ -1336,6 +1348,7 @@ function matches(f, override = {}) {
 function isFiltered() {
   return (
     state.query.trim() !== "" ||
+    state.statuses.size > 0 ||
     state.modules.size > 0 ||
     state.types.size > 0 ||
     state.sizes.size > 0 ||
@@ -1540,6 +1553,7 @@ function render() {
 
 function resetFilters() {
   state.query = "";
+  state.statuses.clear();
   state.modules.clear();
   state.types.clear();
   state.sizes.clear();
@@ -1567,6 +1581,7 @@ document.getElementById("search").addEventListener("input", (e) => {
 });
 document.getElementById("reset").addEventListener("click", resetFilters);
 
+buildChips("filter-status", STATUSES.map((s) => s.id), "statuses", (id) => STATUSES.find((s) => s.id === id).label);
 buildChips("filter-modules", collectValues(MODULES, (f) => f.modules), "modules");
 buildChips("filter-type", collectValues(TYPES, (f) => [f.type]), "types");
 buildChips("filter-size", SIZES, "sizes", (s) => `${SIZE_NAMES[s]} (${s})`);
@@ -1601,6 +1616,7 @@ fetch("/api/progress")
   .then((r) => r.json())
   .then((data) => {
     Object.assign(PROGRESS, data);
+    refreshCounts();
     render();
   });
 
