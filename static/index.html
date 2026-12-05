@@ -1251,6 +1251,36 @@ const FEATURES = [
     type: "feature",
     size: "S",
     dependencies: ["fbm-2d", "perlin-noise-3d"]
+  },
+  {
+    id: "octree-chunk-objects",
+    title: "Octree für die ChunkObjects",
+    description: "Der Renderer verwaltet seine ChunkObjects bisher in einer std::map nach ChunkCoordinates (m_chunkObjects) und geht in Renderer::draw jedes einzelne durch. Ein Oktalbaum (Octree) ordnet sie stattdessen räumlich: Jeder Knoten deckt einen würfelförmigen Bereich ab und teilt ihn in acht gleich große Teilwürfel. So lassen sich ganze Bereiche auf einmal prüfen, z. B. ob sie im Sichtkegel liegen, statt jeden Chunk einzeln. Werden Chunks geladen oder entladen, wird der Baum aktualisiert. Wie tief der Baum wird und wie er mit der wachsenden Welt umgeht, entscheidet, wer das Feature übernimmt.",
+    modules: ["rendering"],
+    directions: ["performance"],
+    type: "optimierung",
+    size: "M",
+    dependencies: []
+  },
+  {
+    id: "generation-seed",
+    title: "Seed für die Generierung",
+    description: "Die Generierung hängt bisher von keinem Seed ab. GenerationPipeline::SEED ist nur deklariert und wird nirgends verwendet, und hashPcg2D im Perlin Noise bekommt nur die Gitterkoordinaten. Jeder Start erzeugt deshalb dieselbe Welt. Der Seed fließt in die Hash-Funktion der Generierung ein: Verschiedene Seeds ergeben verschiedene Welten, derselbe Seed immer dieselbe. Ein Unit-Test prüft beides. Bis die Konfigurierbarkeit umgesetzt ist, steht der Seed als Konstante im Code, danach kommt er aus der game.json.",
+    modules: ["generation"],
+    directions: ["foundation"],
+    type: "feature",
+    size: "S",
+    dependencies: []
+  },
+  {
+    id: "hash-3d-research",
+    title: "3D-Hash-Funktionen recherchieren",
+    description: "Für die Generierung wird eine Hash-Funktion der Form hash3D(int x, int y, int seed) -> uint gebraucht. Sie bildet zwei ganzzahlige Koordinaten und einen Seed auf eine pseudozufällige vorzeichenlose Zahl ab. Bisher gibt es nur hashPcg2D im Perlin Noise, das keinen Seed kennt. Ergebnis ist eine kurze Übersicht geeigneter Kandidaten (z. B. PCG-Varianten, xxHash, der Finalizer von MurmurHash3 oder Squirrel Noise) mit diesen Kriterien:\n- Verteilung: Benachbarte Koordinaten und Seeds ergeben unkorrelierte Werte.\n- Geschwindigkeit, da der Hash pro Gitterpunkt und Oktave aufgerufen wird\n- Nur Ganzzahlarithmetik mit Typen fester Breite, damit die Determinismus-Regeln eingehalten sind\nAm Ende steht eine Empfehlung für das Team.",
+    modules: ["generation"],
+    directions: ["foundation"],
+    type: "recherche",
+    size: "S",
+    dependencies: []
   }
 ];
 
